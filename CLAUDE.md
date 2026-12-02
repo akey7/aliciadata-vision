@@ -84,7 +84,7 @@ aliciadata-vision/
 │   ├── raw/, interim/, processed/   # source molecules and synthetic RDKit renderings + split manifests
 │   └── textbook_photos/             # ~400 textbook photographs (case-study set), labeled by class folder
 │       ├── 0_non_benzene_ring/      #   negative class, e.g., non_benzene_ring.0015.jpg
-│       └── 1_benzene_ring/          #   positive class, e.g., benzene_ring_0060.jpg
+│       └── 1_benzene_ring/          #   positive class, e.g., benzene_ring.0060.jpg
 ├── output/                     # (gitignored, HUMAN-ONLY — Hard Restriction 2) checkpoints, metrics, figures, run logs
 ├── docs/
 │   ├── INSTALLATION_AND_EXECUTION.md  # How to obtain data, install, and execute

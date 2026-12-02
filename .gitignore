@@ -225,3 +225,6 @@ __marimo__/
 # macOS Junk
 .DS_Store
 
+# Input and output data
+data/textbook_photos/*
+output/
