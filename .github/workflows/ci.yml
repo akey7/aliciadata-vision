@@ -5,7 +5,7 @@
 #   take time, so this workflow avoids wasted work:
 #   * one job, one OS, one Python version (Linux, 3.13);
 #   * superseded runs on the same branch/PR are cancelled;
-#   * docs-only changes don't trigger CI;
+#   * docs-only pushes to main/develop don't trigger CI (PRs always run it);
 #   * uv's cache is restored between runs, so the CPU torch wheel isn't re-downloaded;
 #   * slow tests (@pytest.mark.slow) are excluded.
 # - torch/torchvision come from the PyTorch CPU index on Linux (see [tool.uv.sources] in
@@ -21,11 +21,9 @@ on:
       - "**.md"
       - "docs/**"
       - "LICENSE"
+  # No paths-ignore on pull_request: the CI job is a required status check, and a PR
+  # whose required check never runs would be blocked from merging.
   pull_request:
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "LICENSE"
   workflow_dispatch:
 
 concurrency:
