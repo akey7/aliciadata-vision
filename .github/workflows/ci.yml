@@ -1,0 +1,68 @@
+# Continuous integration: lint, format check, type check, and fast tests on CPU.
+#
+# Compute notes (public repo on a free personal account):
+# - GitHub-hosted standard runners are free for public repositories, but runs still
+#   take time, so this workflow avoids wasted work:
+#   * one job, one OS, one Python version (Linux, 3.13);
+#   * superseded runs on the same branch/PR are cancelled;
+#   * docs-only changes don't trigger CI;
+#   * uv's cache is restored between runs, so the CPU torch wheel isn't re-downloaded;
+#   * slow tests (@pytest.mark.slow) are excluded.
+# - torch/torchvision come from the PyTorch CPU index on Linux (see [tool.uv.sources] in
+#   pyproject.toml), avoiding multi-GB CUDA downloads.
+# - No secrets are used.
+
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "LICENSE"
+  pull_request:
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "LICENSE"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Lint, type check, fast tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up uv and Python 3.13
+        uses: astral-sh/setup-uv@v10
+        with:
+          python-version: "3.13"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      - name: Install dependencies (fails if uv.lock is out of date)
+        run: uv sync --locked
+
+      - name: Ruff lint
+        run: uv run --locked ruff check --output-format=github .
+
+      - name: Ruff format check
+        run: uv run --locked ruff format --check .
+
+      - name: Mypy
+        run: uv run --locked mypy src
+
+      - name: Pytest (fast suite)
+        run: uv run --locked pytest -m "not slow" -q
