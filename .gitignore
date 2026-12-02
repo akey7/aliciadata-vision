@@ -153,6 +153,7 @@ activemq-data/
 .env
 .envrc
 .venv
+.venv/
 env/
 venv/
 ENV/
@@ -225,6 +226,6 @@ __marimo__/
 # macOS Junk
 .DS_Store
 
-# Input and output data
-data/textbook_photos/*
+# Input and output data (human-only; see CLAUDE.md Hard Restrictions 2-3)
+data/
 output/
