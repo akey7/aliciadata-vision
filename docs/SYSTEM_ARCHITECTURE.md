@@ -1,0 +1,330 @@
+# System Architecture
+
+How the parts of AliciaData Vision fit together. Most of the code is not written yet. This
+document records the intended design, and sections marked **(planned)** will be updated as
+the code lands. It describes methods only; results belong in the blog article linked from the
+README.
+
+---
+
+## 1. Overview
+
+The project trains image classifiers on **synthetic** molecular diagrams rendered with RDKit
+and evaluates them on **real** photographs of diagrams in textbooks. The two data sources
+share one preprocessing pipeline at inference time, and are otherwise kept apart.
+
+```mermaid
+flowchart LR
+    subgraph synthetic["Synthetic data (RDKit)"]
+        A[Source molecules<br/>data/raw] --> B[Parse, sanitize,<br/>largest fragment,<br/>label with SMARTS]
+        B --> C[Deduplicate<br/>by InChIKey]
+        C --> D[Split by molecule<br/>random or scaffold]
+        D --> E[Render images<br/>+ per-image metadata]
+    end
+
+    subgraph photos["Textbook photographs"]
+        P[data/textbook_photos/<br/>class folders] --> Q[Index and validate<br/>labels from folders]
+    end
+
+    E --> F[Shared preprocessing<br/>EXIF fix, grayscale,<br/>resize + pad]
+    Q --> F
+
+    F --> G[Models<br/>baselines, CNN,<br/>pretrained backbones]
+    G --> H[Training<br/>synthetic train/val only]
+    H --> I[Evaluation]
+
+    I --> J[Synthetic test:<br/>metrics, robustness,<br/>localization scores]
+    I --> K[Photos:<br/>metrics with CIs,<br/>predictions, overlays,<br/>review sheet]
+    K --> L[Human review<br/>review file owned<br/>by the human]
+```
+
+The photographs are never used for training, model selection, early stopping, threshold
+tuning, or augmentation tuning. Models are frozen before they see the photos.
+
+---
+
+## 2. Package layout
+
+```
+src/aliciadata_vision/
+├── data/         # molecule labeling, deduplication, splitting, rendering, photo loader
+├── models/       # baselines and deep architectures
+├── training/     # training loop, validation, checkpointing
+├── evaluation/   # metrics, robustness, interpretability, review outputs
+└── utils/        # device selection, seeding, paths, config loading, logging
+```
+
+Entry points run as modules, for example
+`uv run python -m aliciadata_vision.<subpackage>.<module> --config <path>`.
+
+---
+
+## 3. Label definition
+
+The positive class means **"the diagram contains a benzene ring."** The same definition
+applies to synthetic images (computed by code) and to photographs (assigned by the human).
+
+### In plain language (used for labeling photos)
+
+A diagram is **positive (label 1)** if it contains at least one ring of **six carbon atoms**
+that is aromatic: drawn with alternating single and double bonds, or with a circle inside the
+hexagon.
+
+- Substituents on the ring are allowed (toluene, phenol, aspirin are positive).
+- The ring may be fused to other rings (naphthalene, indole are positive).
+- A six-membered aromatic ring that contains any non-carbon atom does **not** count
+  (pyridine, pyrimidine are negative unless another ring qualifies).
+- Five-membered aromatic rings do not count (thiophene, furan, pyrrole are negative).
+- Saturated or partially saturated six-carbon rings do not count (cyclohexane, cyclohexene,
+  cyclohexadiene are negative).
+- Quinones do not count: a six-carbon ring with two double bonds in the ring and two C=O
+  outside it (1,4-benzoquinone) is negative. Other rings in the same molecule still count, so
+  anthraquinone is positive because of its two outer benzene rings.
+- Charges or unpaired-electron dots elsewhere in the molecule do not change the label
+  (phenoxide and benzoate are positive). A charge on a ring atom that breaks the ring's
+  aromaticity does (the arenium ion is negative).
+- In fused ring systems, label what is drawn: if a six-carbon ring reads as a benzene ring to
+  a chemist, it counts.
+
+Otherwise the diagram is **negative (label 0)**.
+
+### In code (synthetic data) (planned)
+
+- The label is an explicit, versioned **SMARTS** query run with RDKit on the source molecule
+  (never on the image), after sanitization and aromaticity perception with **RDKit's default
+  aromaticity model**.
+- Default query: `c1ccccc1` (six aromatic carbons in a ring).
+- Before labeling, multi-fragment records (salts, mixtures) are reduced to their **largest
+  fragment** (RDKit `LargestFragmentChooser`), so counterions are neither labeled nor drawn.
+- Molecules with **radical electrons** are excluded and logged.
+- Molecules that fail to parse or sanitize are excluded and logged with a reason.
+- **Aromaticity audit:** each molecule is also labeled with RDKit's *simple* aromaticity
+  model, which judges each five- or six-membered ring on its own. Every molecule where the
+  two models disagree is logged and counted. The default-model label is used; whether to keep
+  or drop disagreeing molecules is decided by the human from the reported count.
+  <!-- TODO(human): record the disagreement count and the keep/drop decision once data is generated. -->
+- The query, the **data-version identifier**, and the RDKit version used are recorded with
+  every generated dataset, because aromaticity perception can change between RDKit releases.
+  Changing the labeling or splitting logic bumps the data version.
+
+Decisions in this section and the edge-case table below form **data version 1**.
+
+### Edge cases
+
+| Case | Example | Decision | Status |
+|---|---|---|---|
+| Fused benzenoid systems | naphthalene, anthracene, indole, quinoline | Positive (contains a benzene ring) | Decided |
+| Six-membered heteroaromatics | pyridine, pyrimidine | Negative | Decided |
+| Five-membered heteroaromatics | thiophene, furan, pyrrole | Negative | Decided |
+| Saturated / partially saturated rings | cyclohexane, cyclohexene, 1,3-cyclohexadiene | Negative | Decided |
+| Kekulé vs aromatic SMILES input | `C1=CC=CC=C1` vs `c1ccccc1` | Same label after aromaticity perception | Decided |
+| Charge on a substituent | phenoxide, benzoate, anilinium | Positive (the benzene ring is intact) | Decided |
+| Charge on a ring atom that breaks aromaticity | arenium (cyclohexadienyl) cation | Negative (not aromatic; RDKit agrees) | Decided |
+| Salts and mixtures | `[Na+].[O-]C(=O)c1ccccc1` | Keep the largest fragment, then label it; counterions are not rendered | Decided |
+| Radical species | benzyl radical | Excluded from the dataset and logged (RDKit draws radicals inconsistently) | Decided |
+| Quinones and other non-aromatic six-carbon rings with double bonds | 1,4-benzoquinone, cyclohexadienones | Negative; flagged `quinone_like` in metadata as hard negatives | Decided |
+| Quinone fused to benzene rings | anthraquinone | Positive (the outer rings are benzene rings) | Decided |
+| Six-carbon rings aromatic only within a larger fused system | rare; found by the audit | RDKit default model decides; disagreements with the simple model are logged and counted, keep/drop decided from the count | Decided |
+
+Every decided case gets a unit test.
+
+---
+
+## 4. Synthetic data pipeline (planned)
+
+1. **Load** source molecule records from `data/raw/`.
+2. **Parse and sanitize** with RDKit; log and drop failures.
+3. **Standardize:** keep the largest fragment; exclude and log molecules with radical
+   electrons.
+4. **Label** with the SMARTS query (default aromaticity model), run the aromaticity audit
+   against the simple model, and set the `quinone_like` flag.
+5. **Deduplicate** by InChIKey (or canonical SMILES) *before* splitting.
+6. **Split** at the molecule level, so all renderings of one molecule land in the same split:
+   - `random`: random molecule split;
+   - `scaffold`: Bemis–Murcko scaffold split (whole scaffolds go to one split).
+   Split manifests (molecule IDs per split) are saved for auditing and reuse.
+7. **Render** each molecule one or more times with seeded, recorded rendering parameters:
+   aromatic depiction (circle vs Kekulé), font, line width, padding, canvas size, atom-label
+   conventions, coordinate seed, and optional domain randomization.
+8. **Write metadata** for every image: molecule ID, SMILES, label, `quinone_like` flag,
+   rendering parameters, atom count, ring counts, scaffold, and the 2D atom coordinates
+   needed for ring masks.
+
+Generation is deterministic given its config and seed. Each dataset also records its data
+version, the SMARTS query, the RDKit version, and a log of excluded molecules with reasons
+(parse/sanitize failure, radical) and the aromaticity-audit disagreements.
+
+---
+
+## 5. Photo data pipeline (planned)
+
+The photo loader walks `data/textbook_photos/` and builds an in-memory pandas DataFrame with
+at least `image_id`, `file_path`, `label`, and `class_name`. `image_id` is the path relative
+to `data/textbook_photos/`. No manifest file is written to `data/`.
+
+Validation (the loader fails loudly on any violation):
+
+- Class folders must match `<int>_<class_name>` and map to a label in the config. Class
+  folder names are taken from config, not hard-coded.
+- Labels come **only** from the folder, never the filename. (`benzene_ring` is a substring of
+  `non_benzene_ring`, so filename matching would mislabel photos.)
+- No images outside class folders, no nested subfolders, no duplicate image IDs.
+- Only configured image extensions (case-insensitive); hidden files are ignored.
+- A class-balance report is logged.
+
+Photos carry no per-photo metadata beyond the label. The textbook sources are one list for
+the whole set, kept in the docs and shown in the review sheet header.
+
+---
+
+## 6. Shared preprocessing (planned)
+
+Synthetic and photo images go through the same deterministic, config-driven steps at
+inference:
+
+1. EXIF orientation fix (`PIL.ImageOps.exif_transpose`)
+2. Grayscale conversion
+3. Optional contrast normalization or binarization
+4. Aspect-preserving resize with padding
+5. Grayscale → 3 channels and backbone-specific normalization for pretrained models
+
+Any photo-only step (such as cropping or deskewing) is a documented, config-gated option and
+is reported as part of the method.
+
+Training-time augmentation is separate from preprocessing and is switchable per family so
+each can be ablated:
+
+- **Domain randomization** (at render time): fonts, line widths, bond styles, aromatic
+  depiction, atom labels, canvas size, margins.
+- **Photo-realistic degradation** (at training time): paper texture and tint, uneven lighting,
+  perspective warp, blur, sensor noise, JPEG compression, halftone, bleed-through,
+  distractor text.
+
+<!-- TODO(human): state how augmentation parameters were justified (physics of printing/photography, or a set-aside "look but don't score" photo subset). -->
+
+---
+
+## 7. Models (planned)
+
+- **Baselines:** majority/stratified dummy classifier; logistic regression or gradient
+  boosting on HOG or downsampled pixels; a small CNN trained from scratch.
+- **Pretrained backbones** from `torchvision.models` (e.g. ResNet-18/50, EfficientNet,
+  ConvNeXt-Tiny), each under four regimes: frozen feature extractor + linear head, partial
+  fine-tuning, full fine-tuning, and random initialization.
+
+---
+
+## 8. Training (planned)
+
+A plain-PyTorch loop: per-epoch train and validate, early stopping on a validation metric,
+LR scheduling, optional gradient clipping, and mixed precision where the device supports it.
+Device selection goes through one helper that tries CUDA, then MPS, then CPU. The best and
+last checkpoints store model and optimizer state, epoch, config hash, and metrics, and are
+loaded with `weights_only=True`.
+
+**Learning curves** train on nested subsets of the training molecules (for example 50, 100,
+250, 500, 1k, 5k per class) with the same validation and test sets.
+
+---
+
+## 9. Evaluation (planned)
+
+- **Metrics:** balanced accuracy (primary unless a config says otherwise), ROC-AUC, PR-AUC,
+  F1, MCC, confusion matrices, and calibration (ECE, reliability diagrams).
+- **Statistics:** at least 5 seeds per headline comparison; mean ± SD and bootstrap 95% CIs;
+  paired tests (McNemar, paired bootstrap) with multiple-comparison correction. Photo-set
+  metrics always carry CIs.
+- **Robustness:** degradation curves (metric vs severity) on the synthetic test set under
+  geometric, photometric, and distribution shifts, without retraining. Where possible, these
+  are related to photo-set performance.
+- **Interpretability:** Captum attributions (e.g. Grad-CAM, Integrated Gradients, occlusion),
+  applied identically to both sources. On synthetic images, localization is scored against
+  the known ring region (pointing game, attribution mass inside the ring, IoU). The scoring
+  functions take a generic mask or box, so they also work on photos if ring boxes are added
+  later. Includes a model-parameter randomization sanity check. Qualitative examples are
+  chosen by a documented rule, never by hand.
+- **Synthetic-to-real gap:** every model is evaluated on both the synthetic test set and the
+  photos, and the gap is reported for every condition.
+
+---
+
+## 10. Human review of photo classifications (planned)
+
+Photo-set evaluation writes, into the run directory:
+
+- a per-image predictions table (`image_id`, `file_path`, true label, predicted label,
+  probability, model/run ID);
+- an attribution overlay per photo;
+- a browsable review sheet grouping images into true positives, true negatives, false
+  positives, and false negatives, with the predicted probability beside each image. A
+  **blinding** option hides predictions so the reviewer can record a judgment first.
+
+The reviewer records notes (for example error categories such as "caption text", "unusual
+depiction", "label ambiguous", "poor photo quality") in a separate review file they own.
+Analysis code may read that file to count errors by category, but never changes labels.
+
+<!-- TODO(human): decide the review file's location and format. -->
+
+---
+
+## 11. Configuration (planned)
+
+Experiments are defined by YAML files validated by Pydantic models:
+
+```
+configs/
+├── data/         # molecule source, SMARTS query, data version, split strategy, rendering
+├── model/        # architecture, pretrained weights, frozen/partial/full fine-tuning
+└── experiment/   # combines data + model + optimizer, schedule, augmentation, seeds,
+                  # evaluation suite, primary comparison and metric
+```
+
+A config fully determines a run. Defaults live in the schemas, not scattered in code.
+
+---
+
+## 12. Run directory layout (planned)
+
+```
+output/<run_id>/
+├── config.resolved.yaml   # the fully resolved config
+├── environment.json       # Python, torch, torchvision, device, git commit, seed
+├── metrics/               # per-epoch and final metrics (CSV/JSON)
+├── checkpoints/           # best.pt, last.pt
+├── figures/
+└── photos/                # predictions table, attribution overlays, review sheet
+```
+
+<!-- TODO: confirm once the training and evaluation code exists. -->
+
+---
+
+## 13. Reproducibility
+
+- One seeding helper sets Python, NumPy, and torch seeds, including DataLoader workers.
+- An optional `deterministic: true` setting enables `torch.use_deterministic_algorithms(True)`.
+  Some operations are non-deterministic or unsupported on CUDA and MPS; fallbacks are
+  documented in code.
+- Dependencies are pinned in `uv.lock`.
+
+---
+
+## 14. Extension points (planned)
+
+- **Add a backbone:** register it in `models/` with its expected input size and normalization.
+- **Add a corruption:** implement it in `evaluation/` as a function of image and severity.
+- **Add an attribution method:** wrap it in `evaluation/` so it returns a map of the same shape
+  as the existing methods, so localization scoring works unchanged.
+
+---
+
+## 15. Known limitations
+
+- **Photo confounds cannot be measured statistically.** Source book, era, drawing convention,
+  captions, crop, paper color, lighting, focus, and camera are not recorded per photo. They
+  are examined only through attribution overlays and the human review. If one class comes
+  mostly from one book or era, photo-set accuracy may reflect that rather than the ring.
+- **Small photo set.** With about 400 photos, a 95% CI on accuracy is roughly ±3–5 percentage
+  points, so small differences between models on photos are usually not meaningful.
+- **Photo labels follow the human's reading** of each diagram using the definition in §3;
+  they are not computed from structure.
