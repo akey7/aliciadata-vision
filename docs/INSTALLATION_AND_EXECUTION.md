@@ -54,8 +54,8 @@ All commands are run from the repository root. Every Python command goes through
 
 ### Optional environment variables
 
-Set these in a `.env` file at the repository root (never committed) or in your shell. All are
-optional.
+Set these in your shell, or in a `.env` file at the repository root (never committed) and pass
+it to uv with `uv run --env-file .env ...`. All are optional.
 
 | Variable | Purpose |
 |---|---|
@@ -85,14 +85,53 @@ data/
 └── textbook_photos/  # case-study photographs (you supply these)
 ```
 
-### 3.1 Source molecule data (planned)
+### 3.1 Source molecule data: ChEBI
 
-<!-- TODO(human): name the molecule source, its license, and how to download or retrieve it. -->
+The synthetic dataset is built from [ChEBI](https://www.ebi.ac.uk/chebi/) (Chemical Entities
+of Biological Interest), a curated database of named small molecules. It was chosen because
+its compounds are closer in size and kind to textbook diagrams than drug-discovery databases.
+The project uses the **3-star** entries, which ChEBI curators have checked by hand.
 
-- **Source:** _to be decided_
-- **License:** _to be added_
-- **Retrieval steps:** _to be added_
-- **Where it goes:** `data/raw/`
+- **File:** `chebi_lite_3_stars.sdf.gz` (about 15 MB) from
+  <https://ftp.ebi.ac.uk/pub/databases/chebi/SDF/>. The "lite" SDF holds each structure
+  (molfile) with its ChEBI ID, name, and star rating. SMILES and InChIKeys are computed from
+  the structure with RDKit, so the project does not depend on ChEBI's precomputed values.
+- **Where it goes:** `data/raw/chebi/chebi_lite_3_stars.sdf.gz`, the path set in
+  `configs/data/*.yaml` (`source.path`, relative to `data/`).
+- **License and citation:**
+  <!-- TODO(human): confirm ChEBI's license (the FTP folder has a LICENSE file; believed to be CC BY 4.0) and add the citation ChEBI requests. -->
+  _to be confirmed_
+- **Versioning:** ChEBI publishes a new release every month, and the file in `SDF/` is
+  replaced each time. Older releases are kept under
+  <https://ftp.ebi.ac.uk/pub/databases/chebi/archive/>. ChEBI publishes no checksums, so the
+  project records its own:
+
+  1. Download the file into `data/raw/chebi/`.
+  2. Compute its SHA-256 (PowerShell):
+
+     ```powershell
+     (Get-FileHash data/raw/chebi/chebi_lite_3_stars.sdf.gz -Algorithm SHA256).Hash.ToLower()
+     ```
+
+  3. Put the hash in `source.sha256` and the release (e.g. its date) in `source.release` in
+     every data config that uses the file. Once a hash is set, the pipeline refuses any other
+     file, so a later re-download cannot silently change the dataset.
+
+- **SDF property names:** the configs set `source.id_property: chebi_id` and
+  `source.name_property: chebi_name`. These are not yet checked against the current file. If
+  the loader reports a missing property, it lists the properties that exist; update the
+  configs to match.
+
+### Data configs
+
+| Config | Molecules per class | Renders per molecule | Use |
+|---|---|---|---|
+| `configs/data/default.yaml` (`chebi_v1`) | 10,000 | 2 | Experiments |
+| `configs/data/dev.yaml` (`chebi_v1_dev`) | 500 | 1 | Writing and debugging code; not for results |
+
+Both use data version 1: molecules with 3–40 heavy atoms made only of C, H, N, O, S, P, F,
+Cl, Br and I, a 70/15/15 random molecule split, and both aromatic depiction styles. All
+settings are listed and validated in `src/aliciadata_vision/data/config.py`.
 
 ### 3.2 Generate the synthetic dataset (planned)
 

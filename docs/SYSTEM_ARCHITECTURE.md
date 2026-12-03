@@ -132,7 +132,9 @@ Every decided case gets a unit test.
 
 ## 4. Synthetic data pipeline (planned)
 
-1. **Load** source molecule records from `data/raw/`.
+1. **Load** source molecule records from `data/raw/`: ChEBI 3-star entries
+   (`chebi_lite_3_stars.sdf.gz`), checked against the SHA-256 recorded in the config.
+   SMILES and InChIKeys are computed with RDKit from each structure.
 2. **Parse and sanitize** with RDKit; log and drop failures.
 3. **Standardize:** keep the largest fragment; exclude and log molecules with radical
    electrons.
@@ -280,6 +282,22 @@ configs/
 ```
 
 A config fully determines a run. Defaults live in the schemas, not scattered in code.
+
+**Data configs** (implemented: `aliciadata_vision.data.config.DataConfig`) have these
+sections. Unknown keys are errors, and loaded configs are immutable.
+
+| Section | Controls |
+|---|---|
+| top level | `name` (output folder name), `data_version`, `seed` |
+| `source` | ChEBI SDF path (relative to `data/`), release, expected SHA-256, SDF property names |
+| `filters` | allowed elements, heavy-atom range (3–40), largest fragment, radical exclusion |
+| `labeling` | positive SMARTS, aromaticity model, audit model |
+| `sampling` | molecules per class (10,000), heavy-atom bin width and ring-count matching, minimum fraction of hard negatives |
+| `split` | `random` or `scaffold`, train/val/test fractions (must sum to 1) |
+| `render` | image size, renders per molecule, aromatic styles (`kekule`, `circle`) |
+
+Rendering style randomization (fonts, line widths, comic mode, ...) will be added to `render`
+with the renderer.
 
 ---
 
