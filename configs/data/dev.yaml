@@ -1,8 +1,8 @@
 # Small development dataset: same pipeline and label definition as default.yaml, sized so
 # a full generation run takes seconds. For writing and debugging code, not for results.
 
-name: chebi_v1_dev
-data_version: "1"
+name: chebi_v2_dev
+data_version: "2"
 seed: 20261203
 
 source:
@@ -32,6 +32,10 @@ sampling:
   match_ring_count: true
   ring_count_cap: 4
   min_hard_negative_fraction: 0.3
+  # Data version 2: minimum share of negatives with an aromatic ring (pyridine, thiophene,
+  # ...), so "has an aromatic ring" cannot separate the classes. 0 = version-1 sampling.
+  # Same value as default.yaml, so dev negatives look like the experiment's negatives.
+  min_aromatic_negative_fraction: 0.65
 
 split:
   strategy: scaffold
@@ -44,13 +48,13 @@ split:
 # Same rendering settings as default.yaml: two renders per molecule, one Kekule and one
 # circle image each, so the depiction-style training conditions can be tried on dev.
 render:
-  version: "1"
+  version: "2"
   image_size: 256
   renders_per_molecule: 2
   aromatic_styles: [kekule, circle]
   style_assignment: balanced
   atom_palette: bw
-  stereo: draw
+  stereo: strip
   fonts:
     - {path: raw/fonts/LiberationSans-Regular.ttf, sha256: 76d04c18ea243f426b7de1f3ad208e927008f961dc5945e5aad352d0dfde8ee8}
     - {path: raw/fonts/LiberationSerif-Regular.ttf, sha256: 058ea80864aef09a23f45cbec2bb5400bc3dfbdea01c3f10538a21fcb497fb74}

@@ -126,13 +126,15 @@ The project uses the **3-star** entries, which ChEBI curators have checked by ha
 
 | Config | Molecules per class | Renders per molecule | Use |
 |---|---|---|---|
-| `configs/data/default.yaml` (`chebi_v1`) | `max`: every matched pair available (6,353 on the 2026-11-05 file) | 2 (one Kekulé, one circle) | Experiments |
-| `configs/data/dev.yaml` (`chebi_v1_dev`) | 500 | 2 (one Kekulé, one circle) | Writing and debugging code; not for results |
+| `configs/data/default.yaml` (`chebi_v2`) | 2,800 (matching allows 6,353; fewer leave room for 65% aromatic negatives) | 2 (one Kekulé, one circle) | Experiments |
+| `configs/data/dev.yaml` (`chebi_v2_dev`) | 500 | 2 (one Kekulé, one circle) | Writing and debugging code; not for results |
 
-Both use data version 1: molecules with 3–40 heavy atoms made only of C, H, N, O, S, P, F,
-Cl, Br and I, and a 70/15/15 scaffold split. Both use render version 1: both aromatic
-depiction styles, the same fonts, and the same domain randomization. All settings are listed
-and validated in `src/aliciadata_vision/data/config.py`.
+Both use data version 2: molecules with 3–40 heavy atoms made only of C, H, N, O, S, P, F,
+Cl, Br and I, 65% of negatives with an aromatic ring, and a 70/15/15 scaffold
+split. Both use render version 2: both aromatic depiction styles, no stereo (wedge or hash)
+bonds, the same fonts, and the same domain randomization. All settings are listed and
+validated in `src/aliciadata_vision/data/config.py`. Version 1 outputs (folders
+`chebi_v1` and `chebi_v1_dev`) are not reused; the new names write to new folders.
 
 ### 3.2 Fonts for rendering
 
@@ -176,7 +178,7 @@ It writes to `data/interim/<config name>/`:
 
 | File | Contents |
 |---|---|
-| `molecules.csv` | One row per kept molecule: ChEBI ID and name, canonical SMILES, InChIKey, label, audit label, `quinone_like`, heavy atoms, ring count, six-membered-ring flag, Murcko scaffold, whether fragments were removed |
+| `molecules.csv` | One row per kept molecule: ChEBI ID and name, canonical SMILES, InChIKey, label, audit label, `quinone_like`, heavy atoms, ring count, six-membered-ring flag, aromatic-ring flag (`has_aromatic_ring`), Murcko scaffold, whether fragments were removed |
 | `excluded.csv` | Every dropped record with its reason (parse or sanitize failure, radical, disallowed element, size, duplicate, ...) |
 | `summary.json` | Counts by label and exclusion reason, aromaticity-audit disagreements, source checksum, RDKit version |
 
@@ -185,7 +187,8 @@ It refuses to replace existing files unless you add `--overwrite`. After the fir
 [SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#3-label-definition).
 
 **Stage 2: sample molecules.** Selects equal numbers of positives and negatives within
-each size and ring-count group, taking hard negatives first (see
+each size and ring-count group, taking negatives with an aromatic ring first, then hard
+negatives (see
 [SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#4-synthetic-data-pipeline-planned), step 6).
 Needs stage 1's output for the same config:
 
@@ -199,10 +202,18 @@ It writes to the same folder:
 | File | Contents |
 |---|---|
 | `sampled.csv` | The selected molecules (stage-1 columns plus `stratum`) |
-| `sampling_strata.csv` | Per group: molecules available in each class, and how many were sampled |
-| `sampling_summary.json` | Molecules per class (and the most matching allows), hard-negative fraction, mean size and ring count per class |
+| `sampling_strata.csv` | Per group: molecules available in each class (and aromatic negatives available), how many were sampled, the most aromatic negatives the group can contribute, and how many it contributed |
+| `sampling_summary.json` | Molecules per class (and the most matching allows), hard- and aromatic-negative fractions, `aromatic_negative_fraction_max`, and mean size, ring count, and aromatic-ring share per class |
 
 Like stage 1, it refuses to replace existing files unless you add `--overwrite`.
+
+**The aromatic-negative fraction.** Both configs set
+`sampling.min_aromatic_negative_fraction: 0.65`; the reasons, and why `default.yaml` uses
+2,800 molecules per class, are in
+[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#4-synthetic-data-pipeline-planned), step 6.
+If you change `molecules_per_class` or the fraction, stage 2 stops with the most the strata
+allow when the fraction cannot be met; `aromatic_negative_fraction_max` in
+`sampling_summary.json` gives the same number for a successful run.
 
 **Stage 3: split molecules.** Assigns each sampled molecule to train, validation or test
 (scaffold split by default; see
@@ -240,7 +251,7 @@ stereo layer are logged and listed in `render_summary.json`. It writes to `data/
 | File | Contents |
 |---|---|
 | `images/<image_id>.png` | One grayscale image per render, e.g. `CHEBI_15377_r0.png` (no label or split in the name) |
-| `image_metadata.csv` | One row per image: molecule metadata and split, image seed, every rendering parameter, measured bond length and line width, stereo bonds drawn, ink fraction, ring and circle counts, and ring regions as JSON |
+| `image_metadata.csv` | One row per image: molecule metadata (including `has_aromatic_ring`) and split, image seed, every rendering parameter, measured bond length and line width, stereo bonds drawn, ink fraction, ring and circle counts, and ring regions as JSON |
 | `render_summary.json` | RDKit and Pillow versions, render config and its hash, font hashes, split-manifest hash, style counts per split and class, per-class depiction statistics, and the split-inheritance checks (all 0) |
 | `render_failures.csv` | Molecules that could not be drawn (empty on success; any failure stops the run) |
 

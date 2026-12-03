@@ -75,6 +75,7 @@ def _tables() -> tuple[pd.DataFrame, pd.DataFrame]:
                 "heavy_atoms": features.heavy_atoms,
                 "formal_charge": features.formal_charge,
                 "has_six_membered_ring": features.has_six_membered_ring,
+                "has_aromatic_ring": features.has_aromatic_ring,
                 "quinone_like": features.quinone_like,
                 "fragments_removed": fragments_removed,
             }

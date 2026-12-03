@@ -78,6 +78,8 @@ SAMPLED_COLUMNS: list[str] = [
     "heavy_atoms",
     "formal_charge",
     "has_six_membered_ring",
+    # Data version 2: evaluation reports negatives with and without an aromatic ring apart.
+    "has_aromatic_ring",
     "quinone_like",
     "fragments_removed",
 ]

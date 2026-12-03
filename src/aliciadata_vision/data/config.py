@@ -12,7 +12,14 @@ import re
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_serializer,
+    field_validator,
+    model_validator,
+)
 
 from aliciadata_vision.utils.config import load_yaml_config
 
@@ -140,6 +147,16 @@ class SamplingConfig(_StrictModel):
         min_hard_negative_fraction: Minimum fraction of negatives that contain at least one
             six-membered ring (non-benzene), so the negative class is not dominated by
             molecules a model can reject just for lacking a hexagon.
+        min_aromatic_negative_fraction: Minimum fraction of negatives that contain an
+            aromatic ring (necessarily not benzene: pyridine, thiophene, ...). Every positive
+            has an aromatic ring, so without this a model could separate most of the classes
+            by "has any aromatic ring" (drawn as a circle, or as alternating double bonds).
+            The fraction applies to all negatives together; the aromatic picks are spread
+            as evenly as possible across strata (relative to their quotas), and strata
+            short of aromatic negatives are made up by the others. They are taken before
+            hard negatives. The run fails if the strata cannot supply enough
+            (``aromatic_negative_fraction_max`` in the sampling summary). Added in data
+            version 2; 0 reproduces data version 1's sampling.
     """
 
     molecules_per_class: int | Literal["max"] = "max"
@@ -147,6 +164,7 @@ class SamplingConfig(_StrictModel):
     match_ring_count: bool = True
     ring_count_cap: int = Field(default=4, ge=1)
     min_hard_negative_fraction: float = Field(default=0.3, ge=0.0, le=1.0)
+    min_aromatic_negative_fraction: float = Field(default=0.0, ge=0.0, le=1.0)
 
     @field_validator("molecules_per_class")
     @classmethod
@@ -228,6 +246,12 @@ class FontFile(_StrictModel):
         if value.is_absolute():
             raise ValueError("path must be relative to the data/ root, not absolute")
         return value
+
+    @field_serializer("path")
+    def _serialize_path(self, value: Path) -> str:
+        # Forward slashes on every OS, so the recorded render config (and its hash) does not
+        # depend on the machine.
+        return value.as_posix()
 
 
 class RenderDefaults(_StrictModel):

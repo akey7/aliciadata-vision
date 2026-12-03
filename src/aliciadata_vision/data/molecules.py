@@ -61,6 +61,9 @@ class MoleculeFeatures:
         formal_charge: Net formal charge of the molecule (0 for neutral and zwitterions).
         num_rings: Number of rings in RDKit's smallest set of smallest rings.
         has_six_membered_ring: True if any ring has six atoms (any elements, any bonds).
+        has_aromatic_ring: True if any ring has only aromatic bonds (see
+            :func:`has_aromatic_ring`). Every positive has one; for negatives it marks
+            heteroaromatic rings such as pyridine or thiophene.
         scaffold_smiles: Bemis-Murcko scaffold SMILES ("" for acyclic molecules).
     """
 
@@ -73,6 +76,7 @@ class MoleculeFeatures:
     formal_charge: int
     num_rings: int
     has_six_membered_ring: bool
+    has_aromatic_ring: bool
     scaffold_smiles: str
 
     @property
@@ -197,6 +201,21 @@ def is_quinone_like_ring(mol: Mol, ring: tuple[int, ...]) -> bool:
     return False
 
 
+def has_aromatic_ring(mol: Mol) -> bool:
+    """True if any ring in RDKit's SSSR has only aromatic bonds.
+
+    Same rule the renderer uses to draw aromatic circles, so this flag says whether a
+    molecule shows an aromatic ring (circle or alternating double bonds) in its images.
+
+    Args:
+        mol: RDKit molecule with aromaticity perceived.
+    """
+    return any(
+        all(mol.GetBondWithIdx(b).GetIsAromatic() for b in ring)
+        for ring in mol.GetRingInfo().BondRings()
+    )
+
+
 def describe(mol: Mol, query: Mol) -> MoleculeFeatures | Exclusion:
     """Compute the label and metadata for a standardized molecule.
 
@@ -223,6 +242,7 @@ def describe(mol: Mol, query: Mol) -> MoleculeFeatures | Exclusion:
         formal_charge=int(Chem.GetFormalCharge(mol)),
         num_rings=len(rings),
         has_six_membered_ring=any(len(ring) == 6 for ring in rings),
+        has_aromatic_ring=has_aromatic_ring(mol),
         scaffold_smiles=scaffold,
     )
 

@@ -115,7 +115,10 @@ Otherwise the diagram is **negative (label 0)**.
   every generated dataset, because aromaticity perception can change between RDKit releases.
   Changing the labeling or splitting logic bumps the data version.
 
-Decisions in this section and the edge-case table below form **data version 1**.
+Decisions in this section and the edge-case table below formed **data version 1** and are
+unchanged in **data version 2** (current). Version 2 changes only sampling (section 4,
+step 6): it adds a minimum share of negatives with an aromatic ring. The label definition is
+the same.
 
 ### Edge cases
 
@@ -167,21 +170,58 @@ Every decided case gets a unit test.
    `sampling.ring_count_cap`, so rare many-ring molecules share one group). Within every
    stratum, equal numbers of positives and negatives are drawn, so size and ring count
    cannot separate the classes. Each stratum contributes in proportion to its capacity
-   (the smaller of its two class counts). Within a stratum, negatives with a six-membered
-   ring are taken first, up to `sampling.min_hard_negative_fraction`; the run fails if that
-   minimum cannot be met overall. `molecules_per_class: max` (the default config) takes
-   every matched pair available; an integer takes fewer. Chosen to stay with ChEBI only:
-   adding ChEMBL mainly for positives would make "source database" correlate with the
-   label.
+   (the smaller of its two class counts). Negatives are taken in three steps:
+   1. **aromatic negatives** (an aromatic ring that is not benzene: pyridine, thiophene,
+      pyrrole, ...): `sampling.min_aromatic_negative_fraction` of *all* negatives (data
+      version 2). They are spread across strata as evenly as possible relative to each
+      stratum's quota ("water-filling"): every stratum gets the same share, except strata
+      with too few aromatic negatives, which give all they have while the others make up
+      the difference;
+   2. within each stratum, **hard negatives** (a six-membered ring), until
+      `sampling.min_hard_negative_fraction` of its quota is reached, counting hard negatives
+      already taken in step 1;
+   3. any remaining negatives in the stratum, at random.
+
+   Every positive has an aromatic ring, and in circle style every aromatic ring gets a
+   circle, so without step 1 "has an aromatic ring" (or "has a circle") would separate most
+   of the classes. In data version 1, only 27% of the dev set's negatives had one.
+   `sampling_summary.json` reports the achieved fraction and
+   `aromatic_negative_fraction_max`, the most the strata can supply at this
+   `molecules_per_class`. The run fails if the aromatic target exceeds that maximum, or if
+   the hard-negative fraction is below its minimum. A setting of 0 reproduces data version 1
+   exactly. Chosen to stay with ChEBI only: adding ChEMBL mainly for positives would make
+   "source database" correlate with the label.
+
+   **Chosen values (decided 2026-12-03): 65% aromatic negatives, 2,800 molecules per
+   class.** The fraction *f* trades off two shortcuts. "Has an aromatic ring → positive"
+   reaches a balanced accuracy of about 1 − *f*/2. But every aromatic negative is
+   heteroaromatic, while only about 31% of positives have a heteroaromatic ring (v1 dev
+   render), so "has a heteroaromatic ring → negative" reaches about (*f* + 0.69)/2. The two
+   are equally weak, about 0.67 each, at *f* ≈ 0.65. Pushing *f* towards 1 would remove the
+   first shortcut but create the second, and would leave few aliphatic negatives (sugars,
+   terpenes, cyclohexanes), which textbook negatives probably include. Only about 2,100
+   aromatic negatives sit in usable strata, so the strata allow about 0.32 at the full
+   6,353 per class, about 0.63 at 3,000, and about 0.665 at 2,800 (estimated from
+   `sampling_strata.csv`). Hence `molecules_per_class: 2800` in `default.yaml`, and the same
+   *f* in `dev.yaml` so dev negatives look like the experiment's. Cost: about half the
+   matched data; the largest training set is about 1,960 molecules per class.
 
    *Stage 2 is implemented in `aliciadata_vision.data.sample_molecules`.*
-   On the 2026-11-05 ChEBI file (`default.yaml`, seed 20261203), matching allows **6,353
-   molecules per class** (12,706 total) from 29 of 43 strata. Matching worked as intended:
-   mean heavy atoms 22.75 (negatives) vs 22.81 (positives), mean rings 2.65 vs 2.66.
-   79.6% of sampled negatives have a six-membered ring (minimum 30%), and 200 are
-   `quinone_like`. Because positives all contain a six-membered ring, the remaining 20% of
-   negatives (no six-membered ring) are the one subgroup a "has a hexagon" shortcut would
+   Data version 1 on the 2026-11-05 ChEBI file (`default.yaml`, seed 20261203): matching
+   allowed **6,353 molecules per class** (12,706 total) from 29 of 43 strata. Matching
+   worked as intended: mean heavy atoms 22.75 (negatives) vs 22.81 (positives), mean rings
+   2.65 vs 2.66. 79.6% of sampled negatives had a six-membered ring (minimum 30%), and 200
+   were `quinone_like`. Because positives all contain a six-membered ring, the remaining 20%
+   of negatives (no six-membered ring) are the one subgroup a "has a hexagon" shortcut would
    still classify correctly; results should be reported for that subgroup separately.
+   Data version 2 (`default.yaml`, 2,800 per class): <!-- TODO(human): insert
+   aromatic_negative_fraction, aromatic_negative_fraction_max, hard_negative_fraction and
+   per-class mean size and ring count from data/interim/chebi_v2/sampling_summary.json -->
+
+   **Evaluation rule (data version 2).** Synthetic-test results are also reported
+   separately for negatives with and without an aromatic ring (`has_aromatic_ring` in
+   `image_metadata.csv`), so any remaining "aromatic ring present" shortcut shows up as a
+   gap between the two groups.
 7. **Split** at the molecule level, so all renderings of one molecule land in the same split
    (70/15/15 by default):
    - `scaffold` (**default; used for the main results**): molecules sharing a Bemis–Murcko
@@ -215,7 +255,7 @@ Every decided case gets a unit test.
    a seeded random `subset_rank` per class; the subset of size *n* is the molecules with
    rank below *n*, so each smaller subset is contained in every larger one. Validation and
    test sets stay the same for every point. Planned sizes per class: 50, 100, 250, 500,
-   1,000, 2,000, 4,000, and all (about 4,447 with 6,353 per class). These sizes will live
+   1,000, and all (about 1,960 with 2,800 per class in data version 2). These sizes will live
    in the experiment configs.
 
    *Stage 3 is implemented in `aliciadata_vision.data.split_molecules`.*
@@ -251,7 +291,11 @@ Every decided case gets a unit test.
    - **Domain randomization** at render time: see section 6.
    - **Fixed choices:** black atom labels (`atom_palette: bw`), since colored labels would
      become lighter grays after grayscale conversion and textbook photos have black ink;
-     stereo bonds drawn where stereochemistry is defined (`stereo: draw`); fonts from
+     **no stereo bonds** (`stereo: strip`, render version 2): stereochemistry is removed
+     from the drawing copy only, so no wedge or hash bonds are drawn. In render version 1
+     (`stereo: draw`), 64% of dev negatives had three or more stereo bonds against 16% of
+     positives (many ChEBI negatives are sugars, steroids, and terpenes), so wedge count
+     alone separated the classes noticeably. Labels and InChIKeys are unaffected; fonts from
      pinned files under `data/raw/fonts/` (their SHA-256 is checked once pinned and always
      recorded). With no fonts configured, RDKit's bundled FreeSans is used (as the tests
      do).
@@ -269,7 +313,8 @@ Every decided case gets a unit test.
      split, so file names cannot leak them) and file path.
    - **Molecule:** ID, name, SMILES, InChIKey, label, split, split group, `subset_rank`,
      stratum, scaffold, ring count, heavy atoms, formal charge, six-membered-ring flag,
-     `quinone_like`, fragments removed, number of heteroatoms.
+     aromatic-ring flag (`has_aromatic_ring`), `quinone_like`, fragments removed, number of
+     heteroatoms.
    - **Rendering:** render index, image seed, and every rendering parameter (one column
      each), plus the font file.
    - **Measured on the drawing:** bond length and line width in pixels, number of stereo
@@ -408,7 +453,8 @@ last checkpoints store model and optimizer state, epoch, config hash, and metric
 loaded with `weights_only=True`.
 
 **Learning curves** train on nested subsets of the training molecules (50, 100, 250, 500,
-1,000, 2,000, 4,000, and all, about 4,447 per class) with the same validation and test sets.
+1,000, and all, about 1,960 per class in data version 2) with the same validation and test
+sets.
 A subset includes every image of each molecule in it.
 
 ### Depiction-style conditions (pre-declared, 2026-12-03)
@@ -518,7 +564,7 @@ sections. Unknown keys are errors, and loaded configs are immutable.
 | `source` | ChEBI SDF path (relative to `data/`), release, expected SHA-256, SDF property names |
 | `filters` | allowed elements, heavy-atom range (3–40), largest fragment, radical exclusion |
 | `labeling` | positive SMARTS, aromaticity model, audit model |
-| `sampling` | molecules per class (`max` or a number), heavy-atom bin width, ring-count matching and cap, minimum fraction of hard negatives |
+| `sampling` | molecules per class (`max` or a number), heavy-atom bin width, ring-count matching and cap, minimum fractions of hard negatives and of aromatic negatives (data version 2) |
 | `split` | `random` or `scaffold`, train/val/test fractions (must sum to 1) |
 | `render` | render version, image size, renders per molecule, aromatic styles (`kekule`, `circle`) and their assignment, atom palette, stereo, font files (with SHA-256), line-width and font-size limits, `defaults`, and `randomization` (one switchable family per factor; section 6) |
 
@@ -575,13 +621,21 @@ output/<run_id>/
 - **Possible depiction cues in the synthetic data.** Sampling matched size and ring count
   between the classes, but not the following. Each is recorded per image, summarized per
   class in `render_summary.json`, and should be used to break down results:
-  - *Circles.* In circle style every positive has at least one circle, but a negative has one
-    only if it has an aromatic ring (e.g. pyridine, thiophene). If few negatives do, "any
-    circle" alone would separate the classes well (`fraction_molecules_with_aromatic_ring`,
-    `n_circles_drawn`).
+  - *Circles and aromatic rings.* In circle style every positive has at least one circle,
+    but a negative has one only if it has an aromatic ring (e.g. pyridine, thiophene). In
+    data version 1 only 27% of the dev set's negatives did, so "any circle" (or, in Kekulé style, "any
+    alternating ring") alone would have separated the classes well. Data version 2 takes
+    65% aromatic negatives (section 4, step 6), which weakens this cue (balanced accuracy
+    about 0.67) without removing it, and introduces an equally weak opposite cue
+    (heteroaromatic rings are more common in negatives). The aromatic share also varies
+    between strata where some have too few aromatic negatives. Results are
+    reported separately for negatives with and without an aromatic ring
+    (`has_aromatic_ring`, `n_circles_drawn`).
   - *Stereo bonds.* Many negatives in ChEBI are sugars, steroids, or terpenes with many
-    stereocentres, so wedge and hash bonds may be more common in negatives
-    (`n_stereo_bonds_drawn`).
+    stereocentres, so in render version 1 wedge and hash bonds were far more common in
+    negatives. Render version 2 draws no stereo bonds (`stereo: strip`). Cost: textbook
+    diagrams that do show wedges are slightly out of distribution, and the model cannot use
+    stereo depiction at all, which the label never needs.
   - *Heteroatom labels.* Sugar-like negatives carry many O and OH labels, so text density may
     differ by class (`n_heteroatoms`).
   - *Drawing scale.* Molecules are scaled to fit the canvas, so bond length in pixels falls as

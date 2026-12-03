@@ -204,6 +204,28 @@ def test_six_membered_ring_any_elements() -> None:
 
 
 @pytest.mark.parametrize(
+    ("smiles", "aromatic"),
+    [
+        ("Cc1ccccc1", True),  # toluene
+        ("c1ccncc1", True),  # pyridine (negative with an aromatic ring)
+        ("c1ccsc1", True),  # thiophene
+        ("c1ccc2[nH]ccc2c1", True),  # indole
+        ("C1CCCCC1", False),  # cyclohexane
+        ("O=C1C=CC(=O)C=C1", False),  # 1,4-benzoquinone
+        ("CCCCO", False),  # acyclic
+    ],
+)
+def test_has_aromatic_ring(smiles: str, aromatic: bool) -> None:
+    assert _features(smiles).has_aromatic_ring is aromatic
+
+
+def test_every_positive_has_an_aromatic_ring() -> None:
+    for smiles in ("c1ccccc1", "Oc1ccccc1", "c1ccc2ccccc2c1", "O=C1c2ccccc2C(=O)c2ccccc12"):
+        features = _features(smiles)
+        assert features.label == 1 and features.has_aromatic_ring
+
+
+@pytest.mark.parametrize(
     ("smiles", "label"),
     [("c1ccccc1", 1), ("c1ccc2ccccc2c1", 1), ("c1ccncc1", 0), ("C1CCCCC1", 0)],
 )

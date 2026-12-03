@@ -27,7 +27,8 @@ def _minimal() -> dict[str, Any]:
 @pytest.mark.parametrize("config_name", ["default.yaml", "dev.yaml"])
 def test_repository_configs_validate(config_name: str) -> None:
     config = load_data_config(CONFIG_DIR / config_name)
-    assert config.data_version == "1"
+    assert config.data_version == "2"
+    assert config.name.startswith("chebi_v2")
     assert config.filters.max_heavy_atoms == 40
     assert config.labeling.positive_smarts == "c1ccccc1"
 
@@ -35,7 +36,10 @@ def test_repository_configs_validate(config_name: str) -> None:
 def test_default_config_matches_decisions() -> None:
     config = load_data_config(CONFIG_DIR / "default.yaml")
     assert config.source.name == "chebi"
-    assert config.sampling.molecules_per_class == "max"
+    assert config.sampling.molecules_per_class == 2800
+    assert config.sampling.min_aromatic_negative_fraction == 0.65
+    dev = load_data_config(CONFIG_DIR / "dev.yaml")
+    assert dev.sampling.min_aromatic_negative_fraction == 0.65  # dev must match default
     assert config.filters.dedupe_key == "inchikey_connectivity"
 
 
@@ -45,6 +49,23 @@ def test_bad_molecules_per_class_rejected(value: object) -> None:
     raw["sampling"] = {"molecules_per_class": value}
     with pytest.raises(ValidationError):
         DataConfig.model_validate(raw)
+
+
+def test_aromatic_negative_fraction_default_and_range() -> None:
+    assert DataConfig.model_validate(_minimal()).sampling.min_aromatic_negative_fraction == 0.0
+    for value in (-0.1, 1.5):
+        raw = _minimal()
+        raw["sampling"] = {"min_aromatic_negative_fraction": value}
+        with pytest.raises(ValidationError):
+            DataConfig.model_validate(raw)
+
+
+def test_font_path_serializes_with_forward_slashes() -> None:
+    raw = _minimal()
+    # On Windows, str(Path(...)) uses backslashes; the dumped config must not.
+    raw["render"] = {"fonts": [{"path": "raw/fonts/a.ttf"}]}
+    dumped = DataConfig.model_validate(raw).model_dump(mode="json")
+    assert dumped["render"]["fonts"][0]["path"] == "raw/fonts/a.ttf"
 
 
 def test_integer_molecules_per_class_accepted() -> None:
@@ -129,10 +150,10 @@ def test_empty_yaml_rejected(tmp_path: Path) -> None:
 @pytest.mark.parametrize("config_name", ["default.yaml", "dev.yaml"])
 def test_repository_render_settings(config_name: str) -> None:
     render = load_data_config(CONFIG_DIR / config_name).render
-    assert render.version == "1"
+    assert render.version == "2"
     assert render.style_assignment == "balanced"
     assert render.atom_palette == "bw"
-    assert render.stereo == "draw"
+    assert render.stereo == "strip"
     assert len(render.fonts) == 4
     assert all(font.path.as_posix().startswith("raw/fonts/") for font in render.fonts)
     assert render.randomization.layout.depictors == ("rdkit",)
