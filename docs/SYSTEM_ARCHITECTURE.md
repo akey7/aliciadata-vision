@@ -175,7 +175,13 @@ Every decided case gets a unit test.
    label.
 
    *Stage 2 is implemented in `aliciadata_vision.data.sample_molecules`.*
-   <!-- TODO(human): record the matched molecules-per-class count from sampling_summary.json after the first default.yaml run. -->
+   On the 2026-11-05 ChEBI file (`default.yaml`, seed 20261203), matching allows **6,353
+   molecules per class** (12,706 total) from 29 of 43 strata. Matching worked as intended:
+   mean heavy atoms 22.75 (negatives) vs 22.81 (positives), mean rings 2.65 vs 2.66.
+   79.6% of sampled negatives have a six-membered ring (minimum 30%), and 200 are
+   `quinone_like`. Because positives all contain a six-membered ring, the remaining 20% of
+   negatives (no six-membered ring) are the one subgroup a "has a hexagon" shortcut would
+   still classify correctly; results should be reported for that subgroup separately.
 7. **Split** at the molecule level, so all renderings of one molecule land in the same split:
    - `random`: random molecule split;
    - `scaffold`: Bemis–Murcko scaffold split (whole scaffolds go to one split).
