@@ -130,7 +130,7 @@ The project uses the **3-star** entries, which ChEBI curators have checked by ha
 | `configs/data/dev.yaml` (`chebi_v1_dev`) | 500 | 1 | Writing and debugging code; not for results |
 
 Both use data version 1: molecules with 3–40 heavy atoms made only of C, H, N, O, S, P, F,
-Cl, Br and I, a 70/15/15 random molecule split, and both aromatic depiction styles. All
+Cl, Br and I, a 70/15/15 scaffold split, and both aromatic depiction styles. All
 settings are listed and validated in `src/aliciadata_vision/data/config.py`.
 
 ### 3.2 Generate the synthetic dataset
@@ -177,7 +177,25 @@ It writes to the same folder:
 
 Like stage 1, it refuses to replace existing files unless you add `--overwrite`.
 
-**Later stages (planned):** splitting and rendering.
+**Stage 3: split molecules.** Assigns each sampled molecule to train, validation or test
+(scaffold split by default; see
+[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#4-synthetic-data-pipeline-planned), step 7):
+
+```bash
+uv run python -m aliciadata_vision.data.split_molecules --config configs/data/dev.yaml
+uv run python -m aliciadata_vision.data.split_molecules --config configs/data/default.yaml
+```
+
+It writes to `data/processed/<config name>/`:
+
+| File | Contents |
+|---|---|
+| `split_manifest.csv` | One row per molecule: IDs, SMILES, label, scaffold, matching group, split group, split, and `subset_rank` (learning-curve order; -1 outside train) |
+| `split_summary.json` | Molecules and class counts per split, group counts, and the leakage checks (all 0) |
+
+It refuses to replace existing files unless you add `--overwrite`.
+
+**Later stage (planned):** rendering.
 
 ### 3.3 Textbook photographs (case study)
 

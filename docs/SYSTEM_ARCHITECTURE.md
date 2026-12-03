@@ -182,10 +182,32 @@ Every decided case gets a unit test.
    `quinone_like`. Because positives all contain a six-membered ring, the remaining 20% of
    negatives (no six-membered ring) are the one subgroup a "has a hexagon" shortcut would
    still classify correctly; results should be reported for that subgroup separately.
-7. **Split** at the molecule level, so all renderings of one molecule land in the same split:
-   - `random`: random molecule split;
-   - `scaffold`: Bemis–Murcko scaffold split (whole scaffolds go to one split).
-   Split manifests (molecule IDs per split) are saved for auditing and reuse.
+7. **Split** at the molecule level, so all renderings of one molecule land in the same split
+   (70/15/15 by default):
+   - `scaffold` (**default; used for the main results**): molecules sharing a Bemis–Murcko
+     scaffold form one group, and whole groups go to one split, so test molecules have ring
+     systems never seen in training. Acyclic molecules have an empty scaffold; each is its
+     own group, since it has no ring system that could leak. Groups are assigned greedily,
+     largest first, to the split where they overshoot the per-class targets least, which
+     keeps every split close to 70/15/15 and to 50/50 classes.
+   - `random` (comparison): each class is shuffled and cut at the target fractions.
+
+   A benzene ring is always part of a molecule's Murcko scaffold, so every scaffold group
+   is single-class. A scaffold split therefore asks the model to recognize benzene rings in
+   ring systems it has never seen, rather than to recall familiar scaffolds.
+
+   The manifest (`data/processed/<name>/split_manifest.csv`) lists every molecule with its
+   split and group, and is checked on write: no molecule or InChIKey twice, and no group in
+   more than one split.
+
+   **Learning curves** use nested subsets of the training split. Each training molecule has
+   a seeded random `subset_rank` per class; the subset of size *n* is the molecules with
+   rank below *n*, so each smaller subset is contained in every larger one. Validation and
+   test sets stay the same for every point. Planned sizes per class: 50, 100, 250, 500,
+   1,000, 2,000, 4,000, and all (about 4,447 with 6,353 per class). These sizes will live
+   in the experiment configs.
+
+   *Stage 3 is implemented in `aliciadata_vision.data.split_molecules`.*
 8. **Render** each molecule one or more times with seeded, recorded rendering parameters:
    aromatic depiction (circle vs Kekulé), font, line width, padding, canvas size, atom-label
    conventions, coordinate seed, and optional domain randomization.

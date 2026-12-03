@@ -55,7 +55,7 @@ def test_integer_molecules_per_class_accepted() -> None:
 
 def test_minimal_config_gets_defaults() -> None:
     config = DataConfig.model_validate(_minimal())
-    assert config.split.strategy == "random"
+    assert config.split.strategy == "scaffold"
     assert config.render.aromatic_styles == ("kekule", "circle")
     assert config.source.sha256 is None
 
