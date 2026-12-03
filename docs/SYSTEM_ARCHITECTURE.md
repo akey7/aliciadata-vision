@@ -311,6 +311,12 @@ Validation (the loader fails loudly on any violation):
 Photos carry no per-photo metadata beyond the label. The textbook sources are one list for
 the whole set, kept in the docs and shown in the review sheet header.
 
+**Depiction convention.** According to the human who assembled the set, the photographed
+diagrams draw benzene rings with alternating double bonds; none uses an inscribed circle.
+This was stated on 2026-12-03, before any model was evaluated on the photos, and is used
+only to interpret the depiction-style conditions (section 8). No setting was tuned on photo
+results.
+
 ---
 
 ## 6. Shared preprocessing (planned)
@@ -404,6 +410,32 @@ loaded with `weights_only=True`.
 **Learning curves** train on nested subsets of the training molecules (50, 100, 250, 500,
 1,000, 2,000, 4,000, and all, about 4,447 per class) with the same validation and test sets.
 A subset includes every image of each molecule in it.
+
+### Depiction-style conditions (pre-declared, 2026-12-03)
+
+The default dataset has one Kekulé and one circle image of every molecule (section 4, step
+8). Which images are used for training is an experimental factor, chosen by filtering on the
+`aromatic_style` metadata column, so no re-rendering is needed:
+
+| Condition | Training and validation images | Role |
+|---|---|---|
+| **Mixed** | Both images of every molecule | **Primary.** The pre-declared condition for the photo case study and the headline results |
+| Kekulé only | The Kekulé image of every molecule | Declared ablation |
+| Circle only | The circle image of every molecule | Declared ablation: does a model trained only on circles transfer to alternating double bonds? |
+
+- **Why mixed is primary:** the aim is a benzene-ring recognizer that handles both common
+  conventions. The textbook photos use alternating double bonds (section 5), so they test
+  only the Kekulé half of what a mixed model has learned.
+- **Decided before any photo evaluation.** Early stopping and model selection use synthetic
+  validation images of the training condition's own style(s). All three conditions are
+  reported on the photos, whatever their results, so the primary condition cannot be
+  swapped after the fact.
+- **Synthetic test set:** results are reported as a training-style × test-style table. A
+  model trained on circles only and tested on Kekulé images directly measures whether it
+  learned "circle" rather than "six-carbon aromatic ring".
+- **Comparing conditions:** mixed training sees two images per molecule and the single-style
+  conditions see one. Comparisons report both the number of molecules and the number of
+  images, and learning curves are indexed by molecules per class.
 
 ---
 
@@ -529,6 +561,9 @@ output/<run_id>/
 
 ## 15. Known limitations
 
+- **The photos test one depiction convention.** All photos use alternating double bonds, so
+  photo-set results say nothing about how a model handles circle depictions; that is
+  measured only on synthetic images.
 - **Photo confounds cannot be measured statistically.** Source book, era, drawing convention,
   captions, crop, paper color, lighting, focus, and camera are not recorded per photo. They
   are examined only through attribution overlays and the human review. If one class comes
