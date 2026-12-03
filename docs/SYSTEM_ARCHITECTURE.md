@@ -172,7 +172,7 @@ Every decided case gets a unit test.
    cannot separate the classes. Each stratum contributes in proportion to its capacity
    (the smaller of its two class counts). Negatives are taken in three steps:
    1. **aromatic negatives** (an aromatic ring that is not benzene: pyridine, thiophene,
-      pyrrole, ...): `sampling.min_aromatic_negative_fraction` of *all* negatives (data
+      pyrrole, ...): exactly `sampling.aromatic_negative_fraction` of *all* negatives (data
       version 2). They are spread across strata as evenly as possible relative to each
       stratum's quota ("water-filling"): every stratum gets the same share, except strata
       with too few aromatic negatives, which give all they have while the others make up
@@ -214,7 +214,10 @@ Every decided case gets a unit test.
    were `quinone_like`. Because positives all contain a six-membered ring, the remaining 20%
    of negatives (no six-membered ring) are the one subgroup a "has a hexagon" shortcut would
    still classify correctly; results should be reported for that subgroup separately.
-   Data version 2 (`default.yaml`, 2,800 per class): <!-- TODO(human): insert
+   Data version 2 (`default.yaml`, 2,800 per class): the strata allow at most 0.665
+   aromatic negatives (as estimated). A first run, before the fraction was made exact,
+   reached 0.653 aromatic and 0.804 hard negatives, with matched size (22.79 vs 22.84 heavy
+   atoms) and rings (2.66 vs 2.67). Final values: <!-- TODO(human): insert
    aromatic_negative_fraction, aromatic_negative_fraction_max, hard_negative_fraction and
    per-class mean size and ring count from data/interim/chebi_v2/sampling_summary.json -->
 
@@ -636,8 +639,15 @@ output/<run_id>/
     negatives. Render version 2 draws no stereo bonds (`stereo: strip`). Cost: textbook
     diagrams that do show wedges are slightly out of distribution, and the model cannot use
     stereo depiction at all, which the label never needs.
-  - *Heteroatom labels.* Sugar-like negatives carry many O and OH labels, so text density may
-    differ by class (`n_heteroatoms`).
+  - *Heteroatom labels.* Negatives carry more heteroatom labels (O, OH, N, S), so text
+    density differs by class (`n_heteroatoms`). Taking more heteroaromatic negatives made
+    this larger: mean heteroatoms per molecule, negatives vs positives, were 6.6 vs 5.8 in
+    the v1 dev render and 8.2 vs 5.8 in the first v2 dev render (2026-12-03, before the
+    aromatic fraction was made exact; 76% aromatic negatives). Not yet controlled; report
+    results by heteroatom count.
+  - *Number of circles.* Even when both classes have aromatic rings, positives often have
+    several benzene rings: in that v2 dev render, circle-style images averaged 1.95 circles
+    (positives) vs 1.18 (negatives). Report results by `n_circles_drawn`.
   - *Drawing scale.* Molecules are scaled to fit the canvas, so bond length in pixels falls as
     molecules get larger. Size is matched between classes, so this is not a label cue, but
     line width and label size scale with it (`bond_length_px`).

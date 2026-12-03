@@ -162,7 +162,7 @@ STRATUM_B = "heavy_010-014|rings_2"
 def test_aromatic_negatives_taken_first() -> None:
     # A: ceil(0.4 * 4) = 2 wanted, 1 available. B: ceil(0.4 * 3) = 2 wanted and available.
     result = sample_balanced(
-        AROMATIC_FRAME, _sampling(min_aromatic_negative_fraction=0.4), seed=0
+        AROMATIC_FRAME, _sampling(aromatic_negative_fraction=0.4), seed=0
     )
     negatives = result.molecules[result.molecules["label"] == 0]
     by_stratum = negatives.groupby("stratum")["has_aromatic_ring"].sum()
@@ -180,7 +180,7 @@ def test_aromatic_and_hard_minimums_combine() -> None:
     # quota of 3, so only 1 hard negative fits there.
     result = sample_balanced(
         AROMATIC_FRAME,
-        _sampling(min_aromatic_negative_fraction=0.4, min_hard_negative_fraction=0.5),
+        _sampling(aromatic_negative_fraction=0.4, min_hard_negative_fraction=0.5),
         seed=0,
     )
     negatives = result.molecules[result.molecules["label"] == 0]
@@ -193,14 +193,14 @@ def test_aromatic_and_hard_minimums_combine() -> None:
 def test_aromatic_minimum_unreachable_reports_maximum() -> None:
     # 7 negatives at 0.9 need ceil(6.3) = 7 aromatic ones; the strata allow 3.
     with pytest.raises(ValueError, match=r"aromatic ring.*at most 3 \(0\.429"):
-        sample_balanced(AROMATIC_FRAME, _sampling(min_aromatic_negative_fraction=0.9), seed=0)
+        sample_balanced(AROMATIC_FRAME, _sampling(aromatic_negative_fraction=0.9), seed=0)
 
 
 def test_aromatic_shortfall_made_up_by_other_strata() -> None:
     # A: quota 4, no aromatic negatives. B: quota 4, 4 aromatic + 2 hard negatives. At 0.5,
     # all 4 aromatic negatives come from B, so the overall fraction is still 4/8.
     frame = _frame([(7, 1, 1, 4, 4), (7, 1, 0, 4, 4), (12, 2, 1, 4, 4), (12, 2, 0, 6, 2, 4)])
-    settings = _sampling(min_aromatic_negative_fraction=0.5, min_hard_negative_fraction=0.5)
+    settings = _sampling(aromatic_negative_fraction=0.5, min_hard_negative_fraction=0.5)
     result = sample_balanced(frame, settings, seed=0)
     assert result.summary["aromatic_negative_fraction"] == 0.5
     assert result.summary["hard_negative_fraction"] == 0.5
@@ -236,8 +236,23 @@ def test_fill_evenly_rejects_too_many() -> None:
         fill_evenly({"a": 4, "b": 4}, {"a": 1, "b": 9}, 6)
 
 
-def test_zero_aromatic_minimum_ignores_aromatic_flags() -> None:
-    # With the minimum at 0, sampling must not depend on has_aromatic_ring (data version 1
+def test_aromatic_fraction_is_exact() -> None:
+    # 20 negatives, 10 aromatic, quota 10. At 0.3, exactly 3 aromatic negatives for every
+    # seed: the hard and remaining picks never add more.
+    frame = _frame([(7, 1, 1, 10, 10), (7, 1, 0, 20, 0, 10)])
+    for seed in range(5):
+        result = sample_balanced(frame, _sampling(aromatic_negative_fraction=0.3), seed=seed)
+        assert result.summary["aromatic_negative_fraction"] == 0.3
+
+
+def test_too_few_non_aromatic_negatives_raises() -> None:
+    # At 0.0, stratum A (4 negatives, 1 aromatic, quota 4) has only 3 non-aromatic ones.
+    with pytest.raises(ValueError, match="without an aromatic ring but has 3"):
+        sample_balanced(AROMATIC_FRAME, _sampling(aromatic_negative_fraction=0.0), seed=0)
+
+
+def test_unset_aromatic_fraction_ignores_aromatic_flags() -> None:
+    # With the fraction unset, sampling must not depend on has_aromatic_ring (data version 1
     # behavior): flipping every negative's flag gives the same selection.
     flipped = AROMATIC_FRAME.copy()
     negatives = flipped["label"] == 0

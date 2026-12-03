@@ -208,7 +208,7 @@ It writes to the same folder:
 Like stage 1, it refuses to replace existing files unless you add `--overwrite`.
 
 **The aromatic-negative fraction.** Both configs set
-`sampling.min_aromatic_negative_fraction: 0.65`; the reasons, and why `default.yaml` uses
+`sampling.aromatic_negative_fraction: 0.65` (an exact share, not a minimum); the reasons, and why `default.yaml` uses
 2,800 molecules per class, are in
 [SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#4-synthetic-data-pipeline-planned), step 6.
 If you change `molecules_per_class` or the fraction, stage 2 stops with the most the strata

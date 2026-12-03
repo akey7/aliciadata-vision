@@ -147,16 +147,17 @@ class SamplingConfig(_StrictModel):
         min_hard_negative_fraction: Minimum fraction of negatives that contain at least one
             six-membered ring (non-benzene), so the negative class is not dominated by
             molecules a model can reject just for lacking a hexagon.
-        min_aromatic_negative_fraction: Minimum fraction of negatives that contain an
+        aromatic_negative_fraction: Exact fraction of negatives that contain an
             aromatic ring (necessarily not benzene: pyridine, thiophene, ...). Every positive
             has an aromatic ring, so without this a model could separate most of the classes
             by "has any aromatic ring" (drawn as a circle, or as alternating double bonds).
             The fraction applies to all negatives together; the aromatic picks are spread
             as evenly as possible across strata (relative to their quotas), and strata
             short of aromatic negatives are made up by the others. They are taken before
-            hard negatives. The run fails if the strata cannot supply enough
-            (``aromatic_negative_fraction_max`` in the sampling summary). Added in data
-            version 2; 0 reproduces data version 1's sampling.
+            hard negatives, and later picks exclude aromatic negatives, so the fraction is
+            the same in dev and full configs. The run fails if the strata cannot supply
+            enough (``aromatic_negative_fraction_max`` in the sampling summary). Added in
+            data version 2; ``None`` ignores aromatic rings, as data version 1 did.
     """
 
     molecules_per_class: int | Literal["max"] = "max"
@@ -164,7 +165,7 @@ class SamplingConfig(_StrictModel):
     match_ring_count: bool = True
     ring_count_cap: int = Field(default=4, ge=1)
     min_hard_negative_fraction: float = Field(default=0.3, ge=0.0, le=1.0)
-    min_aromatic_negative_fraction: float = Field(default=0.0, ge=0.0, le=1.0)
+    aromatic_negative_fraction: float | None = Field(default=None, ge=0.0, le=1.0)
 
     @field_validator("molecules_per_class")
     @classmethod

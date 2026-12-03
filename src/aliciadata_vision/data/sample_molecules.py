@@ -4,8 +4,8 @@ Reads ``data/interim/<config name>/molecules.csv`` (written by stage 1) and sele
 numbers of positive and negative molecules **within each matching group** ("stratum"): a
 heavy-atom-count bin, optionally combined with a ring count. Matching keeps molecule size
 and ring count from differing between classes, so a model cannot separate the classes by
-those alone. Negatives with an aromatic ring (pyridine, thiophene, ...) make up
-``min_aromatic_negative_fraction`` of all negatives, spread as evenly as possible across
+those alone. Negatives with an aromatic ring (pyridine, thiophene, ...) make up exactly
+``aromatic_negative_fraction`` of all negatives, spread as evenly as possible across
 strata (:func:`fill_evenly`); then, within each stratum, hard negatives (with a six-membered
 ring) are added up to ``min_hard_negative_fraction``, then any negatives. Every positive has
 an aromatic ring, so the aromatic minimum keeps "has an aromatic ring" from separating the
@@ -222,16 +222,19 @@ def sample_balanced(
     table["aromatic_negative_capacity"] = table[
         ["sampled_per_class", "available_aromatic_negative"]
     ].min(axis=1)
-    # Aromatic negatives: a global target, spread evenly across strata (relative to their
-    # quotas); strata short of aromatic negatives are made up by the others.
-    aromatic_target = math.ceil(sampling.min_aromatic_negative_fraction * target - 1e-9)
+    # Aromatic negatives: an exact global count, spread evenly across strata (relative to
+    # their quotas); strata short of aromatic negatives are made up by the others. With the
+    # fraction unset (None), aromatic flags are ignored, as in data version 1.
+    fraction = sampling.aromatic_negative_fraction
+    exact_aromatic = fraction is not None
+    aromatic_target = math.ceil(fraction * target - 1e-9) if fraction is not None else 0
     aromatic_max = int(table["aromatic_negative_capacity"].sum())
     if aromatic_target > aromatic_max:
         raise ValueError(
-            f"min_aromatic_negative_fraction {sampling.min_aromatic_negative_fraction} needs "
-            f"{aromatic_target} negatives with an aromatic ring, but the strata allow at most "
-            f"{aromatic_max} ({aromatic_max / target:.3f} of {target}). Lower the fraction "
-            "or sampling.molecules_per_class."
+            f"aromatic_negative_fraction {fraction} needs {aromatic_target} negatives with "
+            f"an aromatic ring, but the strata allow at most {aromatic_max} "
+            f"({aromatic_max / target:.3f} of {target}). Lower the fraction or "
+            "sampling.molecules_per_class."
         )
     aromatic_counts = fill_evenly(
         quotas,
@@ -255,11 +258,22 @@ def sample_balanced(
         selected.append(_choose(rng, positives, quota))
 
         # Negatives: aromatic ones first, then hard ones (six-membered ring), then any.
-        # With min_aromatic_negative_fraction = 0 this draws exactly as data version 1.
+        # With an exact aromatic fraction, the later picks exclude aromatic negatives, so
+        # the fraction is the same at any molecules_per_class. With the fraction unset,
+        # this draws exactly as data version 1.
         negatives = in_stratum & (molecules["label"] == 0)
         aromatic_pool = molecules.index[(negatives & aromatic).to_numpy()].to_numpy()
         n_aromatic = aromatic_counts[key]
         aromatic_pick = _choose(rng, aromatic_pool, n_aromatic)
+        if exact_aromatic:
+            negatives = negatives & ~aromatic
+            n_other = int(negatives.sum())
+            if n_other < quota - n_aromatic:
+                raise ValueError(
+                    f"Stratum {key} needs {quota - n_aromatic} negatives without an aromatic "
+                    f"ring but has {n_other}. Raise aromatic_negative_fraction or lower "
+                    "sampling.molecules_per_class."
+                )
 
         hard_pool = np.setdiff1d(
             molecules.index[(negatives & hard).to_numpy()].to_numpy(), aromatic_pick
@@ -270,7 +284,7 @@ def sample_balanced(
         n_hard = min(len(hard_pool), max(0, hard_needed), quota - n_aromatic)
         hard_pick = _choose(rng, hard_pool, n_hard)
 
-        taken = np.concatenate([aromatic_pick, hard_pick])
+        taken = np.concatenate([aromatic_pick, hard_pick])  # rest pool excludes these
         rest_pool = np.setdiff1d(molecules.index[negatives.to_numpy()].to_numpy(), taken)
         selected.extend(
             [aromatic_pick, hard_pick, _choose(rng, rest_pool, quota - n_aromatic - n_hard)]

@@ -32,10 +32,10 @@ sampling:
   match_ring_count: true
   ring_count_cap: 4
   min_hard_negative_fraction: 0.3
-  # Data version 2: minimum share of negatives with an aromatic ring (pyridine, thiophene,
-  # ...), so "has an aromatic ring" cannot separate the classes. 0 = version-1 sampling.
+  # Data version 2: exact share of negatives with an aromatic ring (pyridine, thiophene,
+  # ...), so "has an aromatic ring" cannot separate the classes. null = version-1 sampling.
   # Same value as default.yaml, so dev negatives look like the experiment's negatives.
-  min_aromatic_negative_fraction: 0.65
+  aromatic_negative_fraction: 0.65
 
 split:
   strategy: scaffold

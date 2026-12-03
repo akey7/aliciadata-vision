@@ -37,9 +37,9 @@ def test_default_config_matches_decisions() -> None:
     config = load_data_config(CONFIG_DIR / "default.yaml")
     assert config.source.name == "chebi"
     assert config.sampling.molecules_per_class == 2800
-    assert config.sampling.min_aromatic_negative_fraction == 0.65
+    assert config.sampling.aromatic_negative_fraction == 0.65
     dev = load_data_config(CONFIG_DIR / "dev.yaml")
-    assert dev.sampling.min_aromatic_negative_fraction == 0.65  # dev must match default
+    assert dev.sampling.aromatic_negative_fraction == 0.65  # dev must match default
     assert config.filters.dedupe_key == "inchikey_connectivity"
 
 
@@ -52,10 +52,10 @@ def test_bad_molecules_per_class_rejected(value: object) -> None:
 
 
 def test_aromatic_negative_fraction_default_and_range() -> None:
-    assert DataConfig.model_validate(_minimal()).sampling.min_aromatic_negative_fraction == 0.0
+    assert DataConfig.model_validate(_minimal()).sampling.aromatic_negative_fraction is None
     for value in (-0.1, 1.5):
         raw = _minimal()
-        raw["sampling"] = {"min_aromatic_negative_fraction": value}
+        raw["sampling"] = {"aromatic_negative_fraction": value}
         with pytest.raises(ValidationError):
             DataConfig.model_validate(raw)
 

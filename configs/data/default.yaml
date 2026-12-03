@@ -40,11 +40,11 @@ sampling:
   match_ring_count: true
   ring_count_cap: 4
   min_hard_negative_fraction: 0.3
-  # Data version 2: minimum share of negatives with an aromatic ring (pyridine, thiophene,
-  # ...), so "has an aromatic ring" cannot separate the classes. 0 = version-1 sampling.
+  # Data version 2: exact share of negatives with an aromatic ring (pyridine, thiophene,
+  # ...), so "has an aromatic ring" cannot separate the classes. null = version-1 sampling.
   # 0.65 (decided 2026-12-03) makes "has an aromatic ring -> positive" and "has a
   # heteroaromatic ring -> negative" about equally weak (balanced accuracy ~0.67 each).
-  min_aromatic_negative_fraction: 0.65
+  aromatic_negative_fraction: 0.65
 
 split:
   strategy: scaffold
