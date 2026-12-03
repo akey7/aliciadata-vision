@@ -30,7 +30,7 @@ from aliciadata_vision.utils.regions import Point, rasterize
 
 QUERY = compile_query("c1ccccc1")
 RENDER = RenderConfig(image_size=192)
-FONT = resolve_fonts(RENDER, Path("."))[0].path  # RDKit's bundled font
+FONT = resolve_fonts(RENDER, Path())[0].path  # RDKit's bundled font
 PARAMS = RenderParams(
     aromatic_style="kekule",
     depictor="rdkit",
@@ -192,6 +192,22 @@ def test_png_is_grayscale_and_sized() -> None:
 
 def test_rendering_is_deterministic() -> None:
     assert _render("CC(=O)Oc1ccccc1C(=O)O").png == _render("CC(=O)Oc1ccccc1C(=O)O").png
+
+
+def _comic(smiles: str, draw_seed: int) -> bytes:
+    params = replace(PARAMS, comic=True)
+    return render_molecule(
+        smiles, params, render=RENDER, font_path=FONT, query=QUERY, draw_seed=draw_seed
+    ).png
+
+
+def test_comic_mode_does_not_depend_on_earlier_drawings() -> None:
+    # Comic mode jitters lines with RDKit's C random generator; without reseeding, an image
+    # would depend on how many comic drawings came before it in the process.
+    first = _comic("O=C1C=CC(=O)C=C1", draw_seed=5)
+    for other in ("CCCCCCO", "c1ccccc1CCN", "OC1CCCCC1"):
+        _comic(other, draw_seed=99)
+    assert _comic("O=C1C=CC(=O)C=C1", draw_seed=5) == first
 
 
 def test_parameters_change_the_image() -> None:

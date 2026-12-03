@@ -222,9 +222,13 @@ Every decided case gets a unit test.
 8. **Render** each molecule `render.renders_per_molecule` times (2 by default) with RDKit's
    Cairo drawer, as 8-bit grayscale PNGs (256 × 256 by default).
    - **Check first.** Each molecule's SMILES is parsed again, and its SMARTS label and
-     InChIKey are recomputed with the RDKit on the rendering machine. Any difference from
-     stages 1–3 stops the run, so rendering on a different machine cannot silently change
-     labels.
+     InChIKey are recomputed with the RDKit on the rendering machine. A changed label or a
+     changed InChIKey connectivity block (the dedupe key) stops the run, so rendering on a
+     different machine cannot silently change labels. A difference only in the InChIKey's
+     stereo layer is logged and listed in `render_summary.json`, not treated as an error.
+     Stage 1 computed InChIKeys from the SDF structure, and stereo read from its 2D
+     coordinates (for example cis/trans double bonds inside macrocycles such as porphyrins)
+     is not always kept in SMILES.
    - **2D layout:** RDKit's default depictor (CoordGen is available as an option), followed
      by a seeded rotation and an optional left-right mirror image of the coordinates. Both
      leave the label unchanged, and RDKit recomputes wedge bonds from the coordinates, so a
@@ -254,7 +258,9 @@ Every decided case gets a unit test.
    - **Seeds:** every image's parameters come from its own random stream, seeded by the
      config seed, the molecule's ChEBI number, and the render index. Images do not depend
      on row order, and any image can be regenerated from its metadata row
-     (`render_molecules.render_from_metadata`).
+     (`render_molecules.render_from_metadata`). RDKit's comic mode jitters lines with the C
+     library's random generator, which would otherwise carry state from one drawing to the
+     next. It is reseeded from the image seed before each drawing.
 
    *Stage 4 is implemented in `aliciadata_vision.data.render_molecules` (drawing in
    `aliciadata_vision.data.depiction`).*

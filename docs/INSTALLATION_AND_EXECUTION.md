@@ -144,7 +144,7 @@ Stage 4 draws atom labels with four font files, placed in `data/raw/fonts/` (the
 | `LiberationSans-Regular.ttf` | Liberation Sans (metric-compatible with Arial) | <https://github.com/liberationfonts/liberation-fonts/releases> (the `liberation-fonts-ttf-*.tar.gz` archive) | SIL Open Font License 1.1 |
 | `LiberationSerif-Regular.ttf` | Liberation Serif | same archive | SIL Open Font License 1.1 |
 | `DejaVuSans.ttf` | DejaVu Sans | <https://github.com/dejavu-fonts/dejavu-fonts/releases> (the `dejavu-fonts-ttf-*.zip` archive, `ttf/` folder) | Bitstream Vera / DejaVu license (free) |
-| `CourierPrime-Regular.ttf` | Courier Prime | <https://github.com/quoteunquoteapps/CourierPrime> | SIL Open Font License 1.1 |
+| `CourierPrime-Regular.ttf` | Courier Prime | <https://github.com/quoteunquoteapps/CourierPrime> (the archive names the regular face `Courier Prime.ttf`; rename it when copying, and skip the Bold and Italic files) | SIL Open Font License 1.1 |
 
 <!-- TODO(human): record the release version of each font archive used. -->
 
@@ -233,8 +233,9 @@ uv run python -m aliciadata_vision.data.render_molecules --config configs/data/d
 uv run python -m aliciadata_vision.data.render_molecules --config configs/data/default.yaml
 ```
 
-Before drawing, it re-checks every molecule's label and InChIKey with the installed RDKit
-and stops if any changed since stages 1–3. It writes to `data/processed/<config name>/`:
+Before drawing, it re-checks every molecule's label and InChIKey connectivity block with the
+installed RDKit and stops if any changed since stages 1–3. Differences only in the InChIKey's
+stereo layer are logged and listed in `render_summary.json`. It writes to `data/processed/<config name>/`:
 
 | File | Contents |
 |---|---|

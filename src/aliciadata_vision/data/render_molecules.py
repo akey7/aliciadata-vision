@@ -57,7 +57,7 @@ from aliciadata_vision.data.depiction import (
     count_heteroatoms,
     render_molecule,
 )
-from aliciadata_vision.data.molecules import Mol, compile_query, matches
+from aliciadata_vision.data.molecules import Mol, compile_query, dedupe_key, matches
 from aliciadata_vision.data.split_molecules import LABELS, SPLITS, verify_split
 from aliciadata_vision.utils.paths import get_data_dir
 from aliciadata_vision.utils.regions import regions_to_json
@@ -175,9 +175,12 @@ def source_key(source_id: str) -> int:
 
 
 def image_seed(seed: int, source_id: str, render_index: int) -> int:
-    """Seed for one image; independent of row order and of every other image."""
+    """Seed for one image; independent of row order and of every other image.
+
+    Kept below 2**63 so it survives a CSV round trip as a signed 64-bit integer.
+    """
     sequence = np.random.SeedSequence([seed, _STAGE_SEED_KEY, source_key(source_id), render_index])
-    return int(sequence.generate_state(1, dtype=np.uint64)[0])
+    return int(sequence.generate_state(1, dtype=np.uint64)[0]) >> 1
 
 
 def image_id(source_id: str, render_index: int) -> str:
@@ -331,19 +334,36 @@ def merge_inputs(manifest: pd.DataFrame, sampled: pd.DataFrame) -> pd.DataFrame:
     return merged.drop(columns=["_smiles_sampled", "_label_sampled"])
 
 
-def check_molecules(molecules: pd.DataFrame, query: Mol) -> pd.Series[int]:
-    """Re-derive each molecule's label and InChIKey with this machine's RDKit.
+@dataclass(frozen=True)
+class MoleculeCheck:
+    """Result of :func:`check_molecules`.
 
-    Guards against RDKit drift between the machine that ran stages 1-3 and this one.
+    Attributes:
+        n_heteroatoms: Heteroatom count per molecule (same index as the input).
+        stereo_layer_differences: Source IDs whose full InChIKey from the SMILES differs
+            from stage 1's only after the connectivity block (see :func:`check_molecules`).
+    """
 
-    Returns:
-        Heteroatom count per molecule (same index as ``molecules``).
+    n_heteroatoms: pd.Series[int]
+    stereo_layer_differences: list[str]
+
+
+def check_molecules(molecules: pd.DataFrame, query: Mol) -> MoleculeCheck:
+    """Re-derive each molecule's label and InChIKey connectivity with this machine's RDKit.
+
+    Guards against RDKit drift between the machine that ran stages 1-3 and this one. Only
+    the InChIKey's first block (atom connectivity, the default dedupe key) must match:
+    stage 1 computed the key from the SDF structure, including 2D coordinates, and
+    stereo read from those coordinates (for example cis/trans double bonds in large rings)
+    is not always kept in SMILES. Such stereo-layer differences are returned, not raised.
 
     Raises:
-        ValueError: If any SMILES fails to parse, or its label or InChIKey changed.
+        ValueError: If any SMILES fails to parse, or its label or InChIKey connectivity
+            block changed.
     """
     problems: list[str] = []
     counts: list[int] = []
+    stereo_only: list[str] = []
     for source_id, smiles, label, inchikey in zip(
         molecules["source_id"],
         molecules["smiles"],
@@ -358,15 +378,30 @@ def check_molecules(molecules: pd.DataFrame, query: Mol) -> pd.Series[int]:
             continue
         if matches(mol, query) != label:
             problems.append(f"{source_id}: label changed")
-        if str(Chem.MolToInchiKey(mol)) != str(inchikey):
-            problems.append(f"{source_id}: InChIKey changed")
+        recomputed = str(Chem.MolToInchiKey(mol))
+        if dedupe_key(recomputed, "inchikey_connectivity") != dedupe_key(
+            str(inchikey), "inchikey_connectivity"
+        ):
+            problems.append(f"{source_id}: InChIKey connectivity changed")
+        elif recomputed != str(inchikey):
+            stereo_only.append(str(source_id))
         counts.append(count_heteroatoms(mol))
     if problems:
         raise ValueError(
             f"{len(problems)} molecules no longer match stages 1-3 with RDKit "
             f"{rdkit.__version__}: {problems[:10]}"
         )
-    return pd.Series(counts, index=molecules.index, name="n_heteroatoms")
+    if stereo_only:
+        logger.warning(
+            "%d molecules have a different InChIKey stereo layer when rebuilt from SMILES "
+            "(connectivity and label unchanged): %s",
+            len(stereo_only),
+            stereo_only[:10],
+        )
+    return MoleculeCheck(
+        n_heteroatoms=pd.Series(counts, index=molecules.index, name="n_heteroatoms"),
+        stereo_layer_differences=stereo_only,
+    )
 
 
 # --- rendering --------------------------------------------------------------------------
@@ -405,6 +440,7 @@ def render_from_metadata(
         render=render,
         font_path=fonts[params.font_index].path,
         query=query,
+        draw_seed=int(row["image_seed"]),
     )
 
 
@@ -486,6 +522,7 @@ def render_images(
                     render=render,
                     font_path=font.path,
                     query=query,
+                    draw_seed=seed,
                 )
             except Exception as exc:  # RDKit raises several exception types
                 failures.append(
@@ -583,9 +620,7 @@ def _label_stats(part: pd.DataFrame) -> dict[str, Any]:
         "mean_n_stereo_bonds_drawn": _mean(part["n_stereo_bonds_drawn"]),
         "fraction_images_with_stereo_bonds": _mean(part["n_stereo_bonds_drawn"] > 0),
         "fraction_molecules_with_aromatic_ring": _mean(first["n_aromatic_rings"] > 0),
-        "fraction_molecules_with_heteroaromatic_ring": _mean(
-            first["n_heteroaromatic_rings"] > 0
-        ),
+        "fraction_molecules_with_heteroaromatic_ring": _mean(first["n_heteroaromatic_rings"] > 0),
         "circle_style_images": len(circle),
         "fraction_circle_images_with_a_circle": _mean(circle["n_circles_drawn"] > 0),
         "mean_circles_per_circle_image": _mean(circle["n_circles_drawn"]),
@@ -682,7 +717,8 @@ def run(config: DataConfig, *, data_dir: Path, overwrite: bool = False) -> Rende
     verify_split(manifest)
     molecules = merge_inputs(manifest, pd.read_csv(sampled_path))
     query = compile_query(config.labeling.positive_smarts)
-    molecules["n_heteroatoms"] = check_molecules(molecules, query)
+    molecule_check = check_molecules(molecules, query)
+    molecules["n_heteroatoms"] = molecule_check.n_heteroatoms
 
     images_dir = prepare_output(out_dir, overwrite=overwrite)
     RDLogger.DisableLog("rdApp.*")
@@ -699,6 +735,10 @@ def run(config: DataConfig, *, data_dir: Path, overwrite: bool = False) -> Rende
 
     checks = check_images(metadata, molecules, config.render.renders_per_molecule)
     summary = summarize(metadata, config, fonts, file_sha256(manifest_path), checks)
+    summary["inchikey_stereo_layer_differences"] = {
+        "count": len(molecule_check.stereo_layer_differences),
+        "source_ids": molecule_check.stereo_layer_differences,
+    }
     if (
         config.render.style_assignment == "balanced"
         and summary["style_max_difference_within_split_and_label"] > 1
@@ -719,9 +759,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Command-line entry point."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0] if __doc__ else None)
     parser.add_argument("--config", required=True, type=Path, help="Data config YAML file.")
-    parser.add_argument(
-        "--overwrite", action="store_true", help="Replace existing stage-4 output."
-    )
+    parser.add_argument("--overwrite", action="store_true", help="Replace existing stage-4 output.")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     run(load_data_config(args.config), data_dir=get_data_dir(), overwrite=args.overwrite)

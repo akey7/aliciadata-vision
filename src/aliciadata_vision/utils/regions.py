@@ -10,9 +10,13 @@ the right, y downward. A box is ``(x0, y0, x1, y1)`` with ``x0 <= x1`` and ``y0 
 
 JSON format (one object per image)::
 
-    {"image_size": [W, H],
-     "regions": [{"kind": "benzene", "box": [x0, y0, x1, y1],
-                  "polygon": [[x, y], ...] or null}, ...]}
+    {
+        "image_size": [W, H],
+        "regions": [
+            {"kind": "benzene", "box": [x0, y0, x1, y1], "polygon": [[x, y], ...] or null},
+            ...,
+        ],
+    }
 """
 
 from __future__ import annotations
@@ -121,9 +125,7 @@ def regions_from_json(text: str) -> tuple[ImageSize, list[Region]]:
                     float(item["box"][3]),
                 ),
                 polygon=(
-                    None
-                    if polygon is None
-                    else tuple((float(x), float(y)) for x, y in polygon)
+                    None if polygon is None else tuple((float(x), float(y)) for x, y in polygon)
                 ),
             )
         )

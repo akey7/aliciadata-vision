@@ -128,6 +128,7 @@ def test_source_key_and_image_id() -> None:
 def test_image_seeds_are_stable_and_distinct() -> None:
     seeds = {image_seed(7, f"CHEBI:{i}", r) for i in range(50) for r in range(2)}
     assert len(seeds) == 100
+    assert all(0 <= s < 2**63 for s in seeds)  # survives a CSV round trip as int64
     assert image_seed(7, "CHEBI:1", 0) == image_seed(7, "CHEBI:1", 0)
     assert image_seed(7, "CHEBI:1", 0) != image_seed(8, "CHEBI:1", 0)
 
@@ -249,16 +250,28 @@ def test_merge_inputs_checks_agreement() -> None:
 
 def test_check_molecules_detects_drift() -> None:
     _, manifest = _tables()
-    counts = check_molecules(manifest, QUERY)
-    assert counts.tolist()[4] == 1  # pyridine
+    checked = check_molecules(manifest, QUERY)
+    assert checked.n_heteroatoms.tolist()[4] == 1  # pyridine
+    assert checked.stereo_layer_differences == []
     drifted = manifest.copy()
     drifted.loc[0, "label"] = 0
     with pytest.raises(ValueError, match="label changed"):
         check_molecules(drifted, QUERY)
     drifted = manifest.copy()
     drifted.loc[1, "inchikey"] = "XXXXXXXXXXXXXX-XXXXXXXXXX-N"
-    with pytest.raises(ValueError, match="InChIKey changed"):
+    with pytest.raises(ValueError, match="connectivity changed"):
         check_molecules(drifted, QUERY)
+
+
+def test_stereo_layer_difference_is_reported_not_raised() -> None:
+    # Stage 1 can read stereo from SDF coordinates that SMILES does not keep (e.g. ring
+    # double bonds in macrocycles); only the connectivity block has to match.
+    _, manifest = _tables()
+    changed = manifest.copy()
+    first_block = str(changed.loc[1, "inchikey"]).split("-", 1)[0]
+    changed.loc[1, "inchikey"] = f"{first_block}-DZSIWSQBSA-N"
+    checked = check_molecules(changed, QUERY)
+    assert checked.stereo_layer_differences == [str(changed.loc[1, "source_id"])]
 
 
 def test_check_images_detects_wrong_split() -> None:

@@ -25,7 +25,7 @@ from typing import Any
 
 import numpy as np
 from PIL import Image
-from rdkit import Chem
+from rdkit import Chem, rdBase
 from rdkit.Chem import rdCoordGen, rdDepictor
 from rdkit.Chem.Draw import rdMolDraw2D
 from rdkit.Geometry import Point2D, Point3D
@@ -44,6 +44,9 @@ AROMATIC_OTHER = "aromatic_other"  # all-carbon aromatic ring that is not benzen
 QUINONE_LIKE = "quinone_like"
 NONAROMATIC_6 = "nonaromatic_6"
 OTHER_RING = "other_ring"
+
+# C's srand takes an unsigned int; staying below 2**31 also fits a signed int.
+_C_SEED_MODULUS = 2**31
 
 _STEREO_BOND_DIRS = (Chem.BondDir.BEGINWEDGE, Chem.BondDir.BEGINDASH, Chem.BondDir.UNKNOWN)
 
@@ -335,6 +338,11 @@ def _make_drawer(
     return drawer
 
 
+def _seed_rdkit(seed: int) -> None:
+    """Seed the C random generator RDKit uses (e.g. for comic-mode line jitter)."""
+    rdBase.SeedRandomNumberGenerator(seed % _C_SEED_MODULUS)
+
+
 def _draw_coords(drawer: Any, n_atoms: int) -> list[Point]:
     points = [drawer.GetDrawCoords(i) for i in range(n_atoms)]
     return [(float(p.x), float(p.y)) for p in points]
@@ -431,11 +439,16 @@ def render_molecule(
     render: RenderConfig,
     font_path: Path,
     query: Mol,
+    draw_seed: int = 0,
 ) -> RenderedImage:
     """Render one molecule deterministically.
 
     The drawing is made twice: the first pass measures the drawn bond length in pixels, so
     the line width can be set as a fraction of it (line width does not change the layout).
+
+    RDKit's comic mode jitters lines with the C library's random generator, whose state
+    would otherwise carry over from earlier drawings in the same process. It is reseeded
+    with ``draw_seed`` before each pass, so an image depends only on its own inputs.
 
     Args:
         smiles: Canonical SMILES of the standardized molecule.
@@ -443,6 +456,7 @@ def render_molecule(
         render: Render settings (image size, palette, stereo, limits).
         font_path: TrueType file for atom labels.
         query: Compiled positive SMARTS, used to locate benzene rings.
+        draw_seed: Seed for RDKit's C random generator (the image's own seed).
 
     Raises:
         ValueError: If the SMILES cannot be parsed.
@@ -471,11 +485,13 @@ def render_molecule(
     n_stereo = sum(1 for b in prepared.GetBonds() if b.GetBondDir() in _STEREO_BOND_DIRS)
 
     probe = _make_drawer(params, render, font_path, render.min_line_width_px)
+    _seed_rdkit(draw_seed)
     probe.DrawMolecule(prepared)
     probe_length = _mean_bond_length(mol, _draw_coords(probe, n_atoms))
     line_width_px = max(params.line_width_fraction * probe_length, render.min_line_width_px)
 
     drawer = _make_drawer(params, render, font_path, line_width_px)
+    _seed_rdkit(draw_seed)
     drawer.DrawMolecule(prepared)
     coords = _draw_coords(drawer, n_atoms)
     circles: list[Circle] = []

@@ -52,10 +52,10 @@ render:
   atom_palette: bw
   stereo: draw
   fonts:
-    - {path: raw/fonts/LiberationSans-Regular.ttf, sha256: null}
-    - {path: raw/fonts/LiberationSerif-Regular.ttf, sha256: null}
-    - {path: raw/fonts/DejaVuSans.ttf, sha256: null}
-    - {path: raw/fonts/CourierPrime-Regular.ttf, sha256: null}
+    - {path: raw/fonts/LiberationSans-Regular.ttf, sha256: 76d04c18ea243f426b7de1f3ad208e927008f961dc5945e5aad352d0dfde8ee8}
+    - {path: raw/fonts/LiberationSerif-Regular.ttf, sha256: 058ea80864aef09a23f45cbec2bb5400bc3dfbdea01c3f10538a21fcb497fb74}
+    - {path: raw/fonts/DejaVuSans.ttf, sha256: 7da195a74c55bef988d0d48f9508bd5d849425c1770dba5d7bfc6ce9ed848954}
+    - {path: raw/fonts/CourierPrime-Regular.ttf, sha256: 6cc9525b1334047445cba53f323e810331acfdf59f18f4008397d13137737b91}
   # Thinnest bond line in pixels, and RDKit's font-size clamp in pixels.
   min_line_width_px: 1.0
   font_px_limits: [4, 64]
