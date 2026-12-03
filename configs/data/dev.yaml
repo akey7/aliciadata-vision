@@ -1,0 +1,47 @@
+# Small development dataset: same pipeline and label definition as default.yaml, sized so
+# a full generation run takes seconds. For writing and debugging code, not for results.
+
+name: chebi_v1_dev
+data_version: "1"
+seed: 20261203
+
+source:
+  name: chebi
+  path: raw/chebi/chebi_lite_3_stars.sdf.gz
+  release: "2026-11-05 (SDF folder file date; downloaded 2026-12-03)"
+  sha256: beeb452b401d9a4ad9890c7aab527c03ae1b06c0e1d1ba36ea79d972d2b9f09a
+  id_property: "ChEBI ID"
+  name_property: "ChEBI NAME"
+
+filters:
+  allowed_elements: [C, H, N, O, S, P, F, Cl, Br, I]
+  min_heavy_atoms: 3
+  max_heavy_atoms: 40
+  keep_largest_fragment: true
+  exclude_radicals: true
+  dedupe_key: inchikey_connectivity
+
+labeling:
+  positive_smarts: "c1ccccc1"
+  aromaticity_model: rdkit_default
+  audit_aromaticity_model: simple
+
+sampling:
+  molecules_per_class: 500
+  heavy_atom_bin_width: 5
+  match_ring_count: true
+  ring_count_cap: 4
+  min_hard_negative_fraction: 0.3
+
+split:
+  strategy: scaffold
+  # Single-ring molecules (benzene, cyclohexane, pyridine, ...) are split one by one.
+  single_ring_scaffolds: per_molecule
+  train_fraction: 0.70
+  val_fraction: 0.15
+  test_fraction: 0.15
+
+render:
+  image_size: 256
+  renders_per_molecule: 1
+  aromatic_styles: [kekule, circle]

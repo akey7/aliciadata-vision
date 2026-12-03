@@ -95,14 +95,22 @@ Otherwise the diagram is **negative (label 0)**.
   aromaticity model**.
 - Default query: `c1ccccc1` (six aromatic carbons in a ring).
 - Before labeling, multi-fragment records (salts, mixtures) are reduced to their **largest
-  fragment** (RDKit `LargestFragmentChooser`), so counterions are neither labeled nor drawn.
+  fragment** (RDKit `LargestFragmentChooser`, which picks by atom count), so counterions are
+  neither labeled nor drawn. In a mixture, the larger component decides the label, even if
+  the smaller one contains a benzene ring.
+- **`quinone_like`** (metadata, not a label) is true if any ring has six carbons, is not
+  itself aromatic, has at least two unsaturated ring bonds (double bonds, or aromatic bonds
+  shared with a fused ring), and has at least one exocyclic double bond. This covers
+  1,4- and 1,2-benzoquinone, cyclohexadienones, naphthoquinones and anthraquinone, and
+  excludes cyclohexenone and cyclohexanone.
 - Molecules with **radical electrons** are excluded and logged.
 - Molecules that fail to parse or sanitize are excluded and logged with a reason.
 - **Aromaticity audit:** each molecule is also labeled with RDKit's *simple* aromaticity
   model, which judges each five- or six-membered ring on its own. Every molecule where the
-  two models disagree is logged and counted. The default-model label is used; whether to keep
-  or drop disagreeing molecules is decided by the human from the reported count.
-  <!-- TODO(human): record the disagreement count and the keep/drop decision once data is generated. -->
+  two models disagree is logged and counted. The default-model label is used. On the
+  2026-11-05 ChEBI file, **1 of 22,138** kept molecules showed a disagreement; it is **kept**
+  under its default-model label (decided 2026-12-03). The label definition is therefore
+  essentially independent of the aromaticity model for this source.
 - The query, the **data-version identifier**, and the RDKit version used are recorded with
   every generated dataset, because aromaticity perception can change between RDKit releases.
   Changing the labeling or splitting logic bumps the data version.
@@ -124,7 +132,7 @@ Decisions in this section and the edge-case table below form **data version 1**.
 | Radical species | benzyl radical | Excluded from the dataset and logged (RDKit draws radicals inconsistently) | Decided |
 | Quinones and other non-aromatic six-carbon rings with double bonds | 1,4-benzoquinone, cyclohexadienones | Negative; flagged `quinone_like` in metadata as hard negatives | Decided |
 | Quinone fused to benzene rings | anthraquinone | Positive (the outer rings are benzene rings) | Decided |
-| Six-carbon rings aromatic only within a larger fused system | rare; found by the audit | RDKit default model decides; disagreements with the simple model are logged and counted, keep/drop decided from the count | Decided |
+| Six-carbon rings aromatic only within a larger fused system | rare; found by the audit | RDKit default model decides; disagreements with the simple model are logged and counted (1 found in ChEBI; kept) | Decided |
 
 Every decided case gets a unit test.
 
@@ -132,21 +140,89 @@ Every decided case gets a unit test.
 
 ## 4. Synthetic data pipeline (planned)
 
-1. **Load** source molecule records from `data/raw/`.
+1. **Load** source molecule records from `data/raw/`: ChEBI 3-star entries
+   (`chebi_lite_3_stars.sdf.gz`), checked against the SHA-256 recorded in the config.
+   SMILES and InChIKeys are computed with RDKit from each structure.
 2. **Parse and sanitize** with RDKit; log and drop failures.
 3. **Standardize:** keep the largest fragment; exclude and log molecules with radical
    electrons.
 4. **Label** with the SMARTS query (default aromaticity model), run the aromaticity audit
    against the simple model, and set the `quinone_like` flag.
-5. **Deduplicate** by InChIKey (or canonical SMILES) *before* splitting.
-6. **Split** at the molecule level, so all renderings of one molecule land in the same split:
-   - `random`: random molecule split;
-   - `scaffold`: Bemis–Murcko scaffold split (whole scaffolds go to one split).
-   Split manifests (molecule IDs per split) are saved for auditing and reuse.
-7. **Render** each molecule one or more times with seeded, recorded rendering parameters:
+5. **Deduplicate** *before* splitting, by the first block of the InChIKey (atom
+   connectivity) by default. Stereoisomers render as near-identical diagrams, so they are
+   merged rather than allowed into different splits (`filters.dedupe_key:
+   inchikey_connectivity`; `inchikey` keeps them separate). The same key also merges
+   charged and neutral forms (ChEBI lists benzoic acid and benzoate separately). The kept
+   record is the one with the smallest absolute net charge, so neutral forms are preferred
+   because they are the usual textbook depiction; ties go to the first in source order. If
+   molecules sharing a key had different labels, all of them would be dropped.
+
+   *Stage 1 (steps 1–5) is implemented in `aliciadata_vision.data.prepare_molecules`.*
+
+   On the 2026-11-05 ChEBI file, stage 1 keeps 22,138 of 52,971 records: 9,498 positives
+   and 12,640 negatives. That is fewer than 10,000 positives, so the dataset is not sized
+   to a fixed number (see step 6).
+6. **Sample** a class-balanced, confound-matched subset. Molecules are grouped into strata
+   by heavy-atom count (bins of `sampling.heavy_atom_bin_width`) and ring count (capped at
+   `sampling.ring_count_cap`, so rare many-ring molecules share one group). Within every
+   stratum, equal numbers of positives and negatives are drawn, so size and ring count
+   cannot separate the classes. Each stratum contributes in proportion to its capacity
+   (the smaller of its two class counts). Within a stratum, negatives with a six-membered
+   ring are taken first, up to `sampling.min_hard_negative_fraction`; the run fails if that
+   minimum cannot be met overall. `molecules_per_class: max` (the default config) takes
+   every matched pair available; an integer takes fewer. Chosen to stay with ChEBI only:
+   adding ChEMBL mainly for positives would make "source database" correlate with the
+   label.
+
+   *Stage 2 is implemented in `aliciadata_vision.data.sample_molecules`.*
+   On the 2026-11-05 ChEBI file (`default.yaml`, seed 20261203), matching allows **6,353
+   molecules per class** (12,706 total) from 29 of 43 strata. Matching worked as intended:
+   mean heavy atoms 22.75 (negatives) vs 22.81 (positives), mean rings 2.65 vs 2.66.
+   79.6% of sampled negatives have a six-membered ring (minimum 30%), and 200 are
+   `quinone_like`. Because positives all contain a six-membered ring, the remaining 20% of
+   negatives (no six-membered ring) are the one subgroup a "has a hexagon" shortcut would
+   still classify correctly; results should be reported for that subgroup separately.
+7. **Split** at the molecule level, so all renderings of one molecule land in the same split
+   (70/15/15 by default):
+   - `scaffold` (**default; used for the main results**): molecules sharing a Bemis–Murcko
+     scaffold form one group, and whole groups go to one split, so test molecules have ring
+     systems never seen in training. Acyclic molecules have an empty scaffold; each is its
+     own group, since it has no ring system that could leak. **Molecules with exactly one
+     ring** (scaffold = benzene, cyclohexane, pyridine, ...) are also each their own group
+     (`split.single_ring_scaffolds: per_molecule`, the default). A one-ring scaffold is just
+     the ring itself, which for benzene *is* the label. With strict grouping, the benzene
+     scaffold was the largest group (1,784 molecules, 40% of training positives) and all
+     of it landed in training, leaving validation and test with no simple substituted
+     benzenes, the most common positive in textbooks. The rule applies to both classes, so
+     it stays symmetric. Cost: close single-ring analogues (toluene, ethylbenzene) can fall
+     in different splits, which makes single-ring cases somewhat easier; report results for
+     single-ring and multi-ring molecules separately. The strict variant
+     (`single_ring_scaffolds: group`) is kept as an ablation. Groups are assigned greedily,
+     largest first, to the split where they overshoot the per-class targets least, which
+     keeps every split close to 70/15/15 and to 50/50 classes.
+   - `random` (comparison): each class is shuffled and cut at the target fractions.
+
+   A benzene ring is always part of a molecule's Murcko scaffold, so every scaffold group
+   is single-class. For multi-ring molecules, a scaffold split therefore asks the model to
+   recognize benzene rings in ring systems it has never seen, rather than to recall
+   familiar scaffolds.
+
+   The manifest (`data/processed/<name>/split_manifest.csv`) lists every molecule with its
+   split and group, and is checked on write: no molecule or InChIKey twice, and no group in
+   more than one split.
+
+   **Learning curves** use nested subsets of the training split. Each training molecule has
+   a seeded random `subset_rank` per class; the subset of size *n* is the molecules with
+   rank below *n*, so each smaller subset is contained in every larger one. Validation and
+   test sets stay the same for every point. Planned sizes per class: 50, 100, 250, 500,
+   1,000, 2,000, 4,000, and all (about 4,447 with 6,353 per class). These sizes will live
+   in the experiment configs.
+
+   *Stage 3 is implemented in `aliciadata_vision.data.split_molecules`.*
+8. **Render** each molecule one or more times with seeded, recorded rendering parameters:
    aromatic depiction (circle vs Kekulé), font, line width, padding, canvas size, atom-label
    conventions, coordinate seed, and optional domain randomization.
-8. **Write metadata** for every image: molecule ID, SMILES, label, `quinone_like` flag,
+9. **Write metadata** for every image: molecule ID, SMILES, label, `quinone_like` flag,
    rendering parameters, atom count, ring counts, scaffold, and the 2D atom coordinates
    needed for ring masks.
 
@@ -280,6 +356,22 @@ configs/
 ```
 
 A config fully determines a run. Defaults live in the schemas, not scattered in code.
+
+**Data configs** (implemented: `aliciadata_vision.data.config.DataConfig`) have these
+sections. Unknown keys are errors, and loaded configs are immutable.
+
+| Section | Controls |
+|---|---|
+| top level | `name` (output folder name), `data_version`, `seed` |
+| `source` | ChEBI SDF path (relative to `data/`), release, expected SHA-256, SDF property names |
+| `filters` | allowed elements, heavy-atom range (3–40), largest fragment, radical exclusion |
+| `labeling` | positive SMARTS, aromaticity model, audit model |
+| `sampling` | molecules per class (`max` or a number), heavy-atom bin width, ring-count matching and cap, minimum fraction of hard negatives |
+| `split` | `random` or `scaffold`, train/val/test fractions (must sum to 1) |
+| `render` | image size, renders per molecule, aromatic styles (`kekule`, `circle`) |
+
+Rendering style randomization (fonts, line widths, comic mode, ...) will be added to `render`
+with the renderer.
 
 ---
 
