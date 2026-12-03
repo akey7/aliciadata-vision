@@ -191,7 +191,7 @@ It writes to `data/processed/<config name>/`:
 | File | Contents |
 |---|---|
 | `split_manifest.csv` | One row per molecule: IDs, SMILES, label, scaffold, matching group, split group, split, and `subset_rank` (learning-curve order; -1 outside train) |
-| `split_summary.json` | Molecules and class counts per split, group counts, and the leakage checks (all 0) |
+| `split_summary.json` | Molecules and class counts per split (also for single-ring molecules), group counts, and the leakage checks (all 0) |
 
 It refuses to replace existing files unless you add `--overwrite`.
 

@@ -17,16 +17,21 @@ from aliciadata_vision.data.split_molecules import (
     verify_split,
 )
 
+NAPHTHALENE = "c1ccc2ccccc2c1"
+STRICT = SplitConfig(strategy="scaffold", single_ring_scaffolds="group")
 
-def _frame(scaffold_groups: list[tuple[str, int, int]], acyclic_negatives: int = 0) -> pd.DataFrame:
+
+def _frame(
+    scaffold_groups: list[tuple[str, int, int, int]], acyclic_negatives: int = 0
+) -> pd.DataFrame:
     """Build a stage-2-like table.
 
-    Each scaffold group is (scaffold, label, count). ``acyclic_negatives`` adds that many
-    negatives with no scaffold (written as NaN, as after a CSV round trip).
+    Each scaffold group is (scaffold, label, count, num_rings). ``acyclic_negatives`` adds
+    that many negatives with no scaffold (written as NaN, as after a CSV round trip).
     """
     rows: list[dict[str, Any]] = []
 
-    def add(scaffold: object, label: int) -> None:
+    def add(scaffold: object, label: int, rings: int) -> None:
         i = len(rows)
         rows.append(
             {
@@ -36,23 +41,25 @@ def _frame(scaffold_groups: list[tuple[str, int, int]], acyclic_negatives: int =
                 "inchikey": f"KEY{i:06d}-X-N",
                 "label": label,
                 "scaffold_smiles": scaffold,
+                "num_rings": rings,
                 "stratum": "heavy_005-009|rings_1",
             }
         )
 
-    for scaffold, label, count in scaffold_groups:
+    for scaffold, label, count, rings in scaffold_groups:
         for _ in range(count):
-            add(scaffold, label)
+            add(scaffold, label, rings)
     for _ in range(acyclic_negatives):
-        add(np.nan, 0)
+        add(np.nan, 0, 0)
     return pd.DataFrame(rows)
 
 
 def _many_groups() -> pd.DataFrame:
-    # One big positive scaffold, many small scaffolds of both classes, plus acyclic negatives.
-    groups = [("c1ccccc1", 1, 60)]
-    groups += [(f"pos_scaffold_{i}", 1, 1 + i % 4) for i in range(60)]
-    groups += [(f"neg_scaffold_{i}", 0, 1 + i % 5) for i in range(50)]
+    # One big multi-ring positive scaffold, many small two-ring scaffolds of both classes,
+    # plus acyclic negatives.
+    groups = [(NAPHTHALENE, 1, 60, 2)]
+    groups += [(f"pos_scaffold_{i}", 1, 1 + i % 4, 2) for i in range(60)]
+    groups += [(f"neg_scaffold_{i}", 0, 1 + i % 5, 2) for i in range(50)]
     return _frame(groups, acyclic_negatives=60)
 
 
@@ -60,22 +67,51 @@ def _many_groups() -> pd.DataFrame:
 
 
 def test_scaffold_groups_and_acyclic_singletons() -> None:
-    frame = _frame([("c1ccccc1", 1, 2), ("C1CCCCC1", 0, 1)], acyclic_negatives=2)
-    groups = split_groups(frame, "scaffold").tolist()
-    assert groups[0] == groups[1] == "scaffold:c1ccccc1"
-    assert groups[2] == "scaffold:C1CCCCC1"
+    frame = _frame([(NAPHTHALENE, 1, 2, 2), ("C1CCC2CCCCC2C1", 0, 1, 2)], acyclic_negatives=2)
+    groups = split_groups(frame, SplitConfig()).tolist()
+    assert groups[0] == groups[1] == f"scaffold:{NAPHTHALENE}"
+    assert groups[2] == "scaffold:C1CCC2CCCCC2C1"
     assert groups[3] != groups[4]
     assert all(g.startswith("acyclic:") for g in groups[3:])
 
 
+def test_single_ring_molecules_are_own_groups_by_default() -> None:
+    frame = _frame([("c1ccccc1", 1, 3, 1), ("C1CCCCC1", 0, 2, 1)])
+    groups = split_groups(frame, SplitConfig()).tolist()
+    assert len(set(groups)) == 5
+    assert all(g.startswith("single_ring:") for g in groups)
+
+
+def test_single_ring_molecules_grouped_in_strict_mode() -> None:
+    frame = _frame([("c1ccccc1", 1, 3, 1), ("C1CCCCC1", 0, 2, 1)])
+    groups = split_groups(frame, STRICT).tolist()
+    assert groups == ["scaffold:c1ccccc1"] * 3 + ["scaffold:C1CCCCC1"] * 2
+
+
 def test_random_groups_are_singletons() -> None:
-    frame = _frame([("c1ccccc1", 1, 3)])
-    assert split_groups(frame, "random").nunique() == 3
+    frame = _frame([(NAPHTHALENE, 1, 3, 2)])
+    assert split_groups(frame, SplitConfig(strategy="random")).nunique() == 3
 
 
 def test_unknown_strategy_rejected() -> None:
     with pytest.raises(ValueError):
-        split_groups(_frame([("x", 1, 1)]), "bogus")
+        split_groups(_frame([("x", 1, 1, 2)]), SplitConfig.model_construct(strategy="bogus"))
+
+
+def test_benzene_derivatives_reach_every_split() -> None:
+    # 100 single-ring benzene derivatives plus the usual groups: by default they spread
+    # across all splits; in strict mode they stay together in one split.
+    frame = pd.concat([_many_groups(), _frame([("c1ccccc1", 1, 100, 1)])], ignore_index=True)
+    frame["source_id"] = [f"CHEBI:{i}" for i in range(len(frame))]
+    frame["inchikey"] = [f"KEY{i:06d}-X-N" for i in range(len(frame))]
+    benzene = frame["scaffold_smiles"] == "c1ccccc1"
+
+    default = split_molecules(frame, SplitConfig(), seed=0).manifest
+    assert set(default.loc[benzene, "split"]) == {"train", "val", "test"}
+
+    strict = split_molecules(frame, STRICT, seed=0).manifest
+    assert strict.loc[benzene, "split"].nunique() == 1
+    assert strict.loc[benzene, "split_group"].nunique() == 1
 
 
 # --- scaffold split ---------------------------------------------------------------------
@@ -106,8 +142,8 @@ def test_scaffold_split_close_to_targets_per_class() -> None:
 
 def test_largest_group_goes_to_train() -> None:
     result = split_molecules(_many_groups(), SplitConfig(strategy="scaffold"), seed=5)
-    benzene = result.manifest[result.manifest["split_group"] == "scaffold:c1ccccc1"]
-    assert set(benzene["split"]) == {"train"}
+    largest = result.manifest[result.manifest["split_group"] == f"scaffold:{NAPHTHALENE}"]
+    assert set(largest["split"]) == {"train"}
 
 
 def test_split_is_reproducible() -> None:
@@ -121,7 +157,7 @@ def test_split_is_reproducible() -> None:
 
 
 def test_random_split_exact_per_class() -> None:
-    frame = _frame([("a", 1, 100), ("b", 0, 100)])
+    frame = _frame([("a", 1, 100, 2), ("b", 0, 100, 2)])
     result = split_molecules(frame, SplitConfig(strategy="random"), seed=0)
     counts = result.manifest.groupby(["split", "label"]).size()
     for label in (0, 1):

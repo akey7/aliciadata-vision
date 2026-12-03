@@ -187,14 +187,25 @@ Every decided case gets a unit test.
    - `scaffold` (**default; used for the main results**): molecules sharing a Bemis–Murcko
      scaffold form one group, and whole groups go to one split, so test molecules have ring
      systems never seen in training. Acyclic molecules have an empty scaffold; each is its
-     own group, since it has no ring system that could leak. Groups are assigned greedily,
+     own group, since it has no ring system that could leak. **Molecules with exactly one
+     ring** (scaffold = benzene, cyclohexane, pyridine, ...) are also each their own group
+     (`split.single_ring_scaffolds: per_molecule`, the default). A one-ring scaffold is just
+     the ring itself, which for benzene *is* the label. With strict grouping, the benzene
+     scaffold was the largest group (1,784 molecules, 40% of training positives) and all
+     of it landed in training, leaving validation and test with no simple substituted
+     benzenes, the most common positive in textbooks. The rule applies to both classes, so
+     it stays symmetric. Cost: close single-ring analogues (toluene, ethylbenzene) can fall
+     in different splits, which makes single-ring cases somewhat easier; report results for
+     single-ring and multi-ring molecules separately. The strict variant
+     (`single_ring_scaffolds: group`) is kept as an ablation. Groups are assigned greedily,
      largest first, to the split where they overshoot the per-class targets least, which
      keeps every split close to 70/15/15 and to 50/50 classes.
    - `random` (comparison): each class is shuffled and cut at the target fractions.
 
    A benzene ring is always part of a molecule's Murcko scaffold, so every scaffold group
-   is single-class. A scaffold split therefore asks the model to recognize benzene rings in
-   ring systems it has never seen, rather than to recall familiar scaffolds.
+   is single-class. For multi-ring molecules, a scaffold split therefore asks the model to
+   recognize benzene rings in ring systems it has never seen, rather than to recall
+   familiar scaffolds.
 
    The manifest (`data/processed/<name>/split_manifest.csv`) lists every molecule with its
    split and group, and is checked on write: no molecule or InChIKey twice, and no group in
