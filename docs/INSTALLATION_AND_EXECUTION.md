@@ -126,7 +126,7 @@ The project uses the **3-star** entries, which ChEBI curators have checked by ha
 
 | Config | Molecules per class | Renders per molecule | Use |
 |---|---|---|---|
-| `configs/data/default.yaml` (`chebi_v1`) | 10,000 | 2 | Experiments |
+| `configs/data/default.yaml` (`chebi_v1`) | `max`: every matched pair available (about 8,000 expected) | 2 | Experiments |
 | `configs/data/dev.yaml` (`chebi_v1_dev`) | 500 | 1 | Writing and debugging code; not for results |
 
 Both use data version 1: molecules with 3–40 heavy atoms made only of C, H, N, O, S, P, F,
@@ -157,7 +157,27 @@ It refuses to replace existing files unless you add `--overwrite`. After the fir
 `default.yaml`, record the aromaticity-audit count from `summary.json` in
 [SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#3-label-definition).
 
-**Later stages (planned):** balanced sampling, splitting, and rendering.
+**Stage 2: sample molecules.** Selects equal numbers of positives and negatives within
+each size and ring-count group, taking hard negatives first (see
+[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#4-synthetic-data-pipeline-planned), step 6).
+Needs stage 1's output for the same config:
+
+```bash
+uv run python -m aliciadata_vision.data.sample_molecules --config configs/data/dev.yaml
+uv run python -m aliciadata_vision.data.sample_molecules --config configs/data/default.yaml
+```
+
+It writes to the same folder:
+
+| File | Contents |
+|---|---|
+| `sampled.csv` | The selected molecules (stage-1 columns plus `stratum`) |
+| `sampling_strata.csv` | Per group: molecules available in each class, and how many were sampled |
+| `sampling_summary.json` | Molecules per class (and the most matching allows), hard-negative fraction, mean size and ring count per class |
+
+Like stage 1, it refuses to replace existing files unless you add `--overwrite`.
+
+**Later stages (planned):** splitting and rendering.
 
 ### 3.3 Textbook photographs (case study)
 

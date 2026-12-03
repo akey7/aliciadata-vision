@@ -149,6 +149,35 @@ def test_dedupe_keeps_first_in_source_order() -> None:
     assert excluded.loc[0, "detail"] == "kept first"
 
 
+def test_dedupe_prefers_neutral_form() -> None:
+    frame = pd.DataFrame(
+        {
+            "record_index": [0, 1, 2],
+            "source_id": ["anion", "neutral", "cation"],
+            "name": ["a", "n", "c"],
+            "inchikey": ["AAAA-BBBB-M", "AAAA-BBBB-N", "AAAA-BBBB-O"],
+            "label": [1, 1, 1],
+            "formal_charge": [-1, 0, 1],
+        }
+    )
+    kept, excluded = deduplicate(frame, "inchikey_connectivity")
+    assert list(kept["source_id"]) == ["neutral"]
+    assert set(excluded["detail"]) == {"kept neutral"}
+
+
+def test_benzoic_acid_kept_over_earlier_benzoate(
+    tmp_path: Path, sdf_record: SdfRecordFn, write_sdf: WriteSdfFn
+) -> None:
+    texts = [
+        sdf_record("[O-]C(=O)c1ccccc1", {"ChEBI ID": "CHEBI:A", "ChEBI NAME": "benzoate"}),
+        sdf_record("OC(=O)c1ccccc1", {"ChEBI ID": "CHEBI:B", "ChEBI NAME": "benzoic acid"}),
+    ]
+    path = write_sdf(tmp_path / "acid.sdf", texts)
+    prepared = prepare_records(iter_sdf_records(path, "ChEBI ID", "ChEBI NAME"), _config())
+    assert list(prepared.molecules["source_id"]) == ["CHEBI:B"]
+    assert int(prepared.molecules["formal_charge"].iloc[0]) == 0
+
+
 def test_run_writes_outputs(source_file: Path, tmp_path: Path) -> None:
     digest = hashlib.sha256(source_file.read_bytes()).hexdigest()
     run(_config(sha256=digest), data_dir=tmp_path)

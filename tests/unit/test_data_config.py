@@ -35,7 +35,22 @@ def test_repository_configs_validate(config_name: str) -> None:
 def test_default_config_matches_decisions() -> None:
     config = load_data_config(CONFIG_DIR / "default.yaml")
     assert config.source.name == "chebi"
-    assert config.sampling.molecules_per_class == 10_000
+    assert config.sampling.molecules_per_class == "max"
+    assert config.filters.dedupe_key == "inchikey_connectivity"
+
+
+@pytest.mark.parametrize("value", [0, -5, "all"])
+def test_bad_molecules_per_class_rejected(value: object) -> None:
+    raw = _minimal()
+    raw["sampling"] = {"molecules_per_class": value}
+    with pytest.raises(ValidationError):
+        DataConfig.model_validate(raw)
+
+
+def test_integer_molecules_per_class_accepted() -> None:
+    raw = _minimal()
+    raw["sampling"] = {"molecules_per_class": 8000}
+    assert DataConfig.model_validate(raw).sampling.molecules_per_class == 8000
 
 
 def test_minimal_config_gets_defaults() -> None:

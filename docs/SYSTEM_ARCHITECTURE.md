@@ -107,9 +107,10 @@ Otherwise the diagram is **negative (label 0)**.
 - Molecules that fail to parse or sanitize are excluded and logged with a reason.
 - **Aromaticity audit:** each molecule is also labeled with RDKit's *simple* aromaticity
   model, which judges each five- or six-membered ring on its own. Every molecule where the
-  two models disagree is logged and counted. The default-model label is used; whether to keep
-  or drop disagreeing molecules is decided by the human from the reported count.
-  <!-- TODO(human): record the disagreement count and the keep/drop decision once data is generated. -->
+  two models disagree is logged and counted. The default-model label is used. On the
+  2026-11-05 ChEBI file, **1 of 22,138** kept molecules showed a disagreement; it is **kept**
+  under its default-model label (decided 2026-12-03). The label definition is therefore
+  essentially independent of the aromaticity model for this source.
 - The query, the **data-version identifier**, and the RDKit version used are recorded with
   every generated dataset, because aromaticity perception can change between RDKit releases.
   Changing the labeling or splitting logic bumps the data version.
@@ -131,7 +132,7 @@ Decisions in this section and the edge-case table below form **data version 1**.
 | Radical species | benzyl radical | Excluded from the dataset and logged (RDKit draws radicals inconsistently) | Decided |
 | Quinones and other non-aromatic six-carbon rings with double bonds | 1,4-benzoquinone, cyclohexadienones | Negative; flagged `quinone_like` in metadata as hard negatives | Decided |
 | Quinone fused to benzene rings | anthraquinone | Positive (the outer rings are benzene rings) | Decided |
-| Six-carbon rings aromatic only within a larger fused system | rare; found by the audit | RDKit default model decides; disagreements with the simple model are logged and counted, keep/drop decided from the count | Decided |
+| Six-carbon rings aromatic only within a larger fused system | rare; found by the audit | RDKit default model decides; disagreements with the simple model are logged and counted (1 found in ChEBI; kept) | Decided |
 
 Every decided case gets a unit test.
 
@@ -150,18 +151,39 @@ Every decided case gets a unit test.
 5. **Deduplicate** *before* splitting, by the first block of the InChIKey (atom
    connectivity) by default. Stereoisomers render as near-identical diagrams, so they are
    merged rather than allowed into different splits (`filters.dedupe_key:
-   inchikey_connectivity`; `inchikey` keeps them separate). The first record in source order
-   is kept. If molecules sharing a key had different labels, all of them would be dropped.
+   inchikey_connectivity`; `inchikey` keeps them separate). The same key also merges
+   charged and neutral forms (ChEBI lists benzoic acid and benzoate separately). The kept
+   record is the one with the smallest absolute net charge, so neutral forms are preferred
+   because they are the usual textbook depiction; ties go to the first in source order. If
+   molecules sharing a key had different labels, all of them would be dropped.
 
    *Stage 1 (steps 1–5) is implemented in `aliciadata_vision.data.prepare_molecules`.*
-6. **Split** at the molecule level, so all renderings of one molecule land in the same split:
+
+   On the 2026-11-05 ChEBI file, stage 1 keeps 22,138 of 52,971 records: 9,498 positives
+   and 12,640 negatives. That is fewer than 10,000 positives, so the dataset is not sized
+   to a fixed number (see step 6).
+6. **Sample** a class-balanced, confound-matched subset. Molecules are grouped into strata
+   by heavy-atom count (bins of `sampling.heavy_atom_bin_width`) and ring count (capped at
+   `sampling.ring_count_cap`, so rare many-ring molecules share one group). Within every
+   stratum, equal numbers of positives and negatives are drawn, so size and ring count
+   cannot separate the classes. Each stratum contributes in proportion to its capacity
+   (the smaller of its two class counts). Within a stratum, negatives with a six-membered
+   ring are taken first, up to `sampling.min_hard_negative_fraction`; the run fails if that
+   minimum cannot be met overall. `molecules_per_class: max` (the default config) takes
+   every matched pair available; an integer takes fewer. Chosen to stay with ChEBI only:
+   adding ChEMBL mainly for positives would make "source database" correlate with the
+   label.
+
+   *Stage 2 is implemented in `aliciadata_vision.data.sample_molecules`.*
+   <!-- TODO(human): record the matched molecules-per-class count from sampling_summary.json after the first default.yaml run. -->
+7. **Split** at the molecule level, so all renderings of one molecule land in the same split:
    - `random`: random molecule split;
    - `scaffold`: Bemis–Murcko scaffold split (whole scaffolds go to one split).
    Split manifests (molecule IDs per split) are saved for auditing and reuse.
-7. **Render** each molecule one or more times with seeded, recorded rendering parameters:
+8. **Render** each molecule one or more times with seeded, recorded rendering parameters:
    aromatic depiction (circle vs Kekulé), font, line width, padding, canvas size, atom-label
    conventions, coordinate seed, and optional domain randomization.
-8. **Write metadata** for every image: molecule ID, SMILES, label, `quinone_like` flag,
+9. **Write metadata** for every image: molecule ID, SMILES, label, `quinone_like` flag,
    rendering parameters, atom count, ring counts, scaffold, and the 2D atom coordinates
    needed for ring masks.
 
@@ -305,7 +327,7 @@ sections. Unknown keys are errors, and loaded configs are immutable.
 | `source` | ChEBI SDF path (relative to `data/`), release, expected SHA-256, SDF property names |
 | `filters` | allowed elements, heavy-atom range (3–40), largest fragment, radical exclusion |
 | `labeling` | positive SMARTS, aromaticity model, audit model |
-| `sampling` | molecules per class (10,000), heavy-atom bin width and ring-count matching, minimum fraction of hard negatives |
+| `sampling` | molecules per class (`max` or a number), heavy-atom bin width, ring-count matching and cap, minimum fraction of hard negatives |
 | `split` | `random` or `scaffold`, train/val/test fractions (must sum to 1) |
 | `render` | image size, renders per molecule, aromatic styles (`kekule`, `circle`) |
 
