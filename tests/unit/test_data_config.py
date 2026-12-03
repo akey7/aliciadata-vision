@@ -126,6 +126,55 @@ def test_empty_yaml_rejected(tmp_path: Path) -> None:
         load_data_config(path)
 
 
+@pytest.mark.parametrize("config_name", ["default.yaml", "dev.yaml"])
+def test_repository_render_settings(config_name: str) -> None:
+    render = load_data_config(CONFIG_DIR / config_name).render
+    assert render.version == "1"
+    assert render.style_assignment == "balanced"
+    assert render.atom_palette == "bw"
+    assert render.stereo == "draw"
+    assert len(render.fonts) == 4
+    assert all(font.path.as_posix().startswith("raw/fonts/") for font in render.fonts)
+    assert render.randomization.layout.depictors == ("rdkit",)
+
+
+def test_default_render_settings_need_no_fonts() -> None:
+    render = DataConfig.model_validate(_minimal()).render
+    assert render.fonts == ()
+    assert render.defaults.font_index == 0
+    assert render.randomization.lines.enabled
+
+
+@pytest.mark.parametrize(
+    "render",
+    [
+        {"randomization": {"lines": {"width_fraction": [0.08, 0.03]}}},  # min > max
+        {"randomization": {"layout": {"rotation_deg": [0, 400]}}},
+        {"randomization": {"layout": {"depictors": []}}},
+        {"randomization": {"comic": {"probability": 1.5}}},
+        {"randomization": {"canvas": {"padding": [0.1, 0.6]}}},
+        {"defaults": {"font_index": 1}},  # only the bundled font
+        {"fonts": [{"path": "raw/fonts/a.ttf"}, {"path": "raw/fonts/a.ttf"}]},
+        {"fonts": [{"path": "raw/fonts/a.ttf", "sha256": "bad"}]},
+        {"font_px_limits": [10, 5]},
+        {"style_assignment": "cycled"},
+        {"randomization": {"lines": {"enabled": True, "typo": 1}}},
+    ],
+)
+def test_bad_render_settings_rejected(render: dict[str, Any]) -> None:
+    raw = _minimal()
+    raw["render"] = render
+    with pytest.raises(ValidationError):
+        DataConfig.model_validate(raw)
+
+
+def test_absolute_font_path_rejected(tmp_path: Path) -> None:
+    raw = _minimal()
+    raw["render"] = {"fonts": [{"path": str(tmp_path / "a.ttf")}]}
+    with pytest.raises(ValidationError):
+        DataConfig.model_validate(raw)
+
+
 def test_non_mapping_yaml_rejected(tmp_path: Path) -> None:
     path = tmp_path / "list.yaml"
     path.write_text("- a\n- b\n", encoding="utf-8")

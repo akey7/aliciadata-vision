@@ -188,30 +188,265 @@ class SplitConfig(_StrictModel):
         return self
 
 
-class RenderConfig(_StrictModel):
-    """Image rendering. Style randomization settings will be added with the renderer.
+AromaticStyle = Literal["kekule", "circle"]
+Depictor = Literal["rdkit", "coordgen"]
+FloatRange = tuple[float, float]
+
+
+def _validate_range(value: FloatRange, *, low: float, high: float, name: str) -> FloatRange:
+    """Require ``low <= value[0] <= value[1] <= high``."""
+    if not (low <= value[0] <= value[1] <= high):
+        raise ValueError(f"{name} must satisfy {low} <= min <= max <= {high}, got {value}")
+    return value
+
+
+class FontFile(_StrictModel):
+    """A font file used for atom labels.
 
     Attributes:
-        image_size: Width and height of each rendered PNG, in pixels.
-        renders_per_molecule: Images rendered per molecule (all in the molecule's split).
-        aromatic_styles: Depiction styles to cycle through: alternating double bonds
-            (``kekule``) and/or a circle inside the ring (``circle``).
+        path: TrueType file, relative to the ``data/`` root (e.g. ``raw/fonts/X.ttf``).
+        sha256: Expected SHA-256. When set, rendering refuses a different file; when
+            ``None``, the actual hash is logged and recorded so it can be pinned.
     """
 
+    path: Path
+    sha256: str | None = None
+
+    @field_validator("sha256")
+    @classmethod
+    def _check_sha256(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip().lower()
+        if not _SHA256_PATTERN.fullmatch(normalized):
+            raise ValueError("sha256 must be 64 hexadecimal characters")
+        return normalized
+
+    @field_validator("path")
+    @classmethod
+    def _check_relative(cls, value: Path) -> Path:
+        if value.is_absolute():
+            raise ValueError("path must be relative to the data/ root, not absolute")
+        return value
+
+
+class RenderDefaults(_StrictModel):
+    """Rendering values used when a randomization family is switched off.
+
+    Close to the ACS Document 1996 drawing style (bond line about 4% of the bond length,
+    double-bond spacing 18% of the bond length), so that switching a family off gives a
+    conventional, textbook-like depiction. See docs/SYSTEM_ARCHITECTURE.md, section 6.
+
+    Attributes:
+        rotation_deg: Rotation of the 2D layout, in degrees (counter-clockwise).
+        mirror: Mirror the 2D layout left-right.
+        depictor: 2D coordinate generator.
+        line_width_fraction: Bond line width as a fraction of the mean bond length.
+        bond_offset_fraction: Double-bond spacing (RDKit ``multipleBondOffset``), as a
+            fraction of the bond length.
+        font_index: Which entry of ``render.fonts`` to use.
+        font_size_fraction: RDKit ``baseFontSize`` (atom-label size relative to the bond
+            length; RDKit's own default is 0.6).
+        explicit_methyl: Draw terminal methyl groups as ``CH3`` labels.
+        explicit_carbons: Label every carbon (``C``, ``CH``, ``CH2``, ...).
+        comic: RDKit ``comicMode`` (hand-drawn look).
+        padding: Blank margin around the molecule, as a fraction of the canvas.
+        circle_radius_fraction: Aromatic circle radius as a fraction of the ring's inscribed
+            radius (circle style only).
+    """
+
+    rotation_deg: float = Field(default=0.0, ge=0.0, le=360.0)
+    mirror: bool = False
+    depictor: Depictor = "rdkit"
+    line_width_fraction: float = Field(default=0.042, gt=0.0, le=0.5)
+    bond_offset_fraction: float = Field(default=0.18, gt=0.0, le=0.5)
+    font_index: int = Field(default=0, ge=0)
+    font_size_fraction: float = Field(default=0.6, gt=0.0, le=2.0)
+    explicit_methyl: bool = False
+    explicit_carbons: bool = False
+    comic: bool = False
+    padding: float = Field(default=0.05, ge=0.0, lt=0.5)
+    circle_radius_fraction: float = Field(default=0.62, gt=0.0, le=1.0)
+
+
+class LayoutFamily(_StrictModel):
+    """Randomized 2D layout: rotation, mirror image, and coordinate generator."""
+
+    enabled: bool = True
+    rotation_deg: FloatRange = (0.0, 360.0)
+    mirror_probability: float = Field(default=0.5, ge=0.0, le=1.0)
+    depictors: tuple[Depictor, ...] = ("rdkit",)
+
+    @field_validator("rotation_deg")
+    @classmethod
+    def _check_rotation(cls, value: FloatRange) -> FloatRange:
+        return _validate_range(value, low=0.0, high=360.0, name="rotation_deg")
+
+    @field_validator("depictors")
+    @classmethod
+    def _check_depictors(cls, value: tuple[Depictor, ...]) -> tuple[Depictor, ...]:
+        if not value or len(set(value)) != len(value):
+            raise ValueError("depictors must be non-empty and without duplicates")
+        return value
+
+
+class LinesFamily(_StrictModel):
+    """Randomized bond line width (fraction of the mean bond length)."""
+
+    enabled: bool = True
+    width_fraction: FloatRange = (0.03, 0.08)
+
+    @field_validator("width_fraction")
+    @classmethod
+    def _check(cls, value: FloatRange) -> FloatRange:
+        return _validate_range(value, low=1e-3, high=0.5, name="width_fraction")
+
+
+class BondSpacingFamily(_StrictModel):
+    """Randomized double-bond spacing (fraction of the bond length)."""
+
+    enabled: bool = True
+    offset_fraction: FloatRange = (0.12, 0.25)
+
+    @field_validator("offset_fraction")
+    @classmethod
+    def _check(cls, value: FloatRange) -> FloatRange:
+        return _validate_range(value, low=1e-3, high=0.5, name="offset_fraction")
+
+
+class FontFamily(_StrictModel):
+    """Randomized font file (uniform over ``render.fonts``) and label size."""
+
+    enabled: bool = True
+    size_fraction: FloatRange = (0.5, 0.8)
+
+    @field_validator("size_fraction")
+    @classmethod
+    def _check(cls, value: FloatRange) -> FloatRange:
+        return _validate_range(value, low=0.05, high=2.0, name="size_fraction")
+
+
+class AtomLabelFamily(_StrictModel):
+    """Randomized atom-label conventions."""
+
+    enabled: bool = True
+    explicit_methyl_probability: float = Field(default=0.2, ge=0.0, le=1.0)
+    explicit_carbon_probability: float = Field(default=0.1, ge=0.0, le=1.0)
+
+
+class ComicFamily(_StrictModel):
+    """Randomized hand-drawn look (RDKit ``comicMode``)."""
+
+    enabled: bool = True
+    probability: float = Field(default=0.1, ge=0.0, le=1.0)
+
+
+class CanvasFamily(_StrictModel):
+    """Randomized margin around the molecule (fraction of the canvas)."""
+
+    enabled: bool = True
+    padding: FloatRange = (0.03, 0.20)
+
+    @field_validator("padding")
+    @classmethod
+    def _check(cls, value: FloatRange) -> FloatRange:
+        return _validate_range(value, low=0.0, high=0.45, name="padding")
+
+
+class CircleFamily(_StrictModel):
+    """Randomized aromatic-circle radius (fraction of the ring's inscribed radius)."""
+
+    enabled: bool = True
+    radius_fraction: FloatRange = (0.55, 0.70)
+
+    @field_validator("radius_fraction")
+    @classmethod
+    def _check(cls, value: FloatRange) -> FloatRange:
+        return _validate_range(value, low=0.05, high=1.0, name="radius_fraction")
+
+
+class RandomizationConfig(_StrictModel):
+    """Render-time domain randomization, one switchable family per factor.
+
+    A family that is off uses the matching value from ``render.defaults``. Random values are
+    drawn for every family in a fixed order even when it is off, so switching one family off
+    (an ablation) leaves every other family's values for each image unchanged.
+    """
+
+    layout: LayoutFamily = LayoutFamily()
+    lines: LinesFamily = LinesFamily()
+    bond_spacing: BondSpacingFamily = BondSpacingFamily()
+    font: FontFamily = FontFamily()
+    atom_labels: AtomLabelFamily = AtomLabelFamily()
+    comic: ComicFamily = ComicFamily()
+    canvas: CanvasFamily = CanvasFamily()
+    circle: CircleFamily = CircleFamily()
+
+
+class RenderConfig(_StrictModel):
+    """Image rendering (stage 4). See docs/SYSTEM_ARCHITECTURE.md, section 4, step 8.
+
+    Attributes:
+        version: Version of the rendering logic and settings. Bump when rendering changes;
+            independent of ``data_version``, which covers labeling and splitting.
+        image_size: Width and height of each rendered PNG, in pixels.
+        renders_per_molecule: Images rendered per molecule (all in the molecule's split).
+        aromatic_styles: Depiction styles for aromatic rings: alternating double bonds
+            (``kekule``) and/or a circle inside **every** aromatic ring (``circle``).
+        style_assignment: ``balanced`` assigns styles in rotation within each split and
+            class (training molecules in ``subset_rank`` order, so every learning-curve
+            subset is balanced too); ``random`` draws each image's style independently.
+        atom_palette: ``bw`` draws every atom label in black; ``color`` uses RDKit's
+            element colors (which become different gray levels after grayscale conversion).
+        stereo: ``draw`` shows wedge and hash bonds where stereochemistry is defined;
+            ``strip`` removes stereochemistry before drawing.
+        fonts: Font files for atom labels. Empty means RDKit's bundled FreeSans.
+        min_line_width_px: Lower limit on the bond line width in pixels. Large molecules
+            are drawn small, so a width set as a fraction of the bond length could otherwise
+            fall below one pixel and nearly vanish (real print has a minimum line weight).
+        font_px_limits: RDKit ``minFontSize`` and ``maxFontSize`` in pixels. Wide enough
+            that the label-size randomization is not undone by clamping.
+        defaults: Values used when a randomization family is off.
+        randomization: Domain-randomization families.
+    """
+
+    version: str = Field(default="1", min_length=1)
     image_size: int = Field(default=256, ge=32)
     renders_per_molecule: int = Field(default=2, ge=1)
-    aromatic_styles: tuple[Literal["kekule", "circle"], ...] = ("kekule", "circle")
+    aromatic_styles: tuple[AromaticStyle, ...] = ("kekule", "circle")
+    style_assignment: Literal["balanced", "random"] = "balanced"
+    atom_palette: Literal["bw", "color"] = "bw"
+    stereo: Literal["draw", "strip"] = "draw"
+    fonts: tuple[FontFile, ...] = ()
+    min_line_width_px: float = Field(default=1.0, gt=0.0)
+    font_px_limits: tuple[int, int] = (4, 64)
+    defaults: RenderDefaults = RenderDefaults()
+    randomization: RandomizationConfig = RandomizationConfig()
 
     @field_validator("aromatic_styles")
     @classmethod
-    def _check_styles(
-        cls, value: tuple[Literal["kekule", "circle"], ...]
-    ) -> tuple[Literal["kekule", "circle"], ...]:
+    def _check_styles(cls, value: tuple[AromaticStyle, ...]) -> tuple[AromaticStyle, ...]:
         if not value:
             raise ValueError("aromatic_styles must not be empty")
         if len(set(value)) != len(value):
             raise ValueError("aromatic_styles contains duplicates")
         return value
+
+    @model_validator(mode="after")
+    def _check_fonts(self) -> RenderConfig:
+        n_fonts = max(len(self.fonts), 1)  # empty = one bundled font
+        if self.defaults.font_index >= n_fonts:
+            raise ValueError(
+                f"defaults.font_index {self.defaults.font_index} is out of range for "
+                f"{n_fonts} font(s)"
+            )
+        paths = [font.path for font in self.fonts]
+        if len(set(paths)) != len(paths):
+            raise ValueError("fonts contains duplicate paths")
+        low, high = self.font_px_limits
+        if not (1 <= low <= high):
+            raise ValueError(f"font_px_limits must satisfy 1 <= min <= max, got {(low, high)}")
+        return self
 
 
 class DataConfig(_StrictModel):

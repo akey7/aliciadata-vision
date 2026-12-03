@@ -126,14 +126,41 @@ The project uses the **3-star** entries, which ChEBI curators have checked by ha
 
 | Config | Molecules per class | Renders per molecule | Use |
 |---|---|---|---|
-| `configs/data/default.yaml` (`chebi_v1`) | `max`: every matched pair available (about 8,000 expected) | 2 | Experiments |
-| `configs/data/dev.yaml` (`chebi_v1_dev`) | 500 | 1 | Writing and debugging code; not for results |
+| `configs/data/default.yaml` (`chebi_v1`) | `max`: every matched pair available (6,353 on the 2026-11-05 file) | 2 (one Kekulé, one circle) | Experiments |
+| `configs/data/dev.yaml` (`chebi_v1_dev`) | 500 | 1 (styles alternate) | Writing and debugging code; not for results |
 
 Both use data version 1: molecules with 3–40 heavy atoms made only of C, H, N, O, S, P, F,
-Cl, Br and I, a 70/15/15 scaffold split, and both aromatic depiction styles. All
-settings are listed and validated in `src/aliciadata_vision/data/config.py`.
+Cl, Br and I, and a 70/15/15 scaffold split. Both use render version 1: both aromatic
+depiction styles, the same fonts, and the same domain randomization. All settings are listed
+and validated in `src/aliciadata_vision/data/config.py`.
 
-### 3.2 Generate the synthetic dataset
+### 3.2 Fonts for rendering
+
+Stage 4 draws atom labels with four font files, placed in `data/raw/fonts/` (the paths in
+`render.fonts`). All are free to use:
+
+| File | Font | Source | License |
+|---|---|---|---|
+| `LiberationSans-Regular.ttf` | Liberation Sans (metric-compatible with Arial) | <https://github.com/liberationfonts/liberation-fonts/releases> (the `liberation-fonts-ttf-*.tar.gz` archive) | SIL Open Font License 1.1 |
+| `LiberationSerif-Regular.ttf` | Liberation Serif | same archive | SIL Open Font License 1.1 |
+| `DejaVuSans.ttf` | DejaVu Sans | <https://github.com/dejavu-fonts/dejavu-fonts/releases> (the `dejavu-fonts-ttf-*.zip` archive, `ttf/` folder) | Bitstream Vera / DejaVu license (free) |
+| `CourierPrime-Regular.ttf` | Courier Prime | <https://github.com/quoteunquoteapps/CourierPrime> | SIL Open Font License 1.1 |
+
+<!-- TODO(human): record the release version of each font archive used. -->
+
+Fonts are pinned like the ChEBI file. On the first run, each font's `sha256` is `null`, so
+the run logs and records the actual hash (in `render_summary.json`, under `fonts`). Copy
+each hash into `render.fonts` in both data configs. From then on, a different file is
+refused. To print the hashes yourself (PowerShell):
+
+```powershell
+Get-ChildItem data/raw/fonts/*.ttf | ForEach-Object { "$($_.Name) $((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())" }
+```
+
+The font files are not committed to the repository; anyone reproducing the dataset downloads
+the same files and checks them against the pinned hashes.
+
+### 3.3 Generate the synthetic dataset
 
 Generation runs in stages. Each stage reads a data config and writes under `data/`.
 
@@ -195,9 +222,31 @@ It writes to `data/processed/<config name>/`:
 
 It refuses to replace existing files unless you add `--overwrite`.
 
-**Later stage (planned):** rendering.
+**Stage 4: render images.** Draws every split molecule as grayscale PNGs with recorded
+rendering parameters and ring positions (see
+[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#4-synthetic-data-pipeline-planned), steps
+8–9, and section 6). Needs stages 2 and 3 for the same config, and the fonts from section
+3.2:
 
-### 3.3 Textbook photographs (case study)
+```bash
+uv run python -m aliciadata_vision.data.render_molecules --config configs/data/dev.yaml
+uv run python -m aliciadata_vision.data.render_molecules --config configs/data/default.yaml
+```
+
+Before drawing, it re-checks every molecule's label and InChIKey with the installed RDKit
+and stops if any changed since stages 1–3. It writes to `data/processed/<config name>/`:
+
+| File | Contents |
+|---|---|
+| `images/<image_id>.png` | One grayscale image per render, e.g. `CHEBI_15377_r0.png` (no label or split in the name) |
+| `image_metadata.csv` | One row per image: molecule metadata and split, image seed, every rendering parameter, measured bond length and line width, stereo bonds drawn, ink fraction, ring and circle counts, and ring regions as JSON |
+| `render_summary.json` | RDKit and Pillow versions, render config and its hash, font hashes, split-manifest hash, style counts per split and class, per-class depiction statistics, and the split-inheritance checks (all 0) |
+| `render_failures.csv` | Molecules that could not be drawn (empty on success; any failure stops the run) |
+
+It refuses to replace existing stage-4 output unless you add `--overwrite`, which deletes the
+old images first. It logs the time per image.
+
+### 3.4 Textbook photographs (case study)
 
 The photographs are used only for evaluation. They are **probably not redistributable**,
 because the textbook content is under copyright, so they are not in this repository and should

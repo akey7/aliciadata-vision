@@ -219,16 +219,70 @@ Every decided case gets a unit test.
    in the experiment configs.
 
    *Stage 3 is implemented in `aliciadata_vision.data.split_molecules`.*
-8. **Render** each molecule one or more times with seeded, recorded rendering parameters:
-   aromatic depiction (circle vs Kekulé), font, line width, padding, canvas size, atom-label
-   conventions, coordinate seed, and optional domain randomization.
-9. **Write metadata** for every image: molecule ID, SMILES, label, `quinone_like` flag,
-   rendering parameters, atom count, ring counts, scaffold, and the 2D atom coordinates
-   needed for ring masks.
+8. **Render** each molecule `render.renders_per_molecule` times (2 by default) with RDKit's
+   Cairo drawer, as 8-bit grayscale PNGs (256 × 256 by default).
+   - **Check first.** Each molecule's SMILES is parsed again, and its SMARTS label and
+     InChIKey are recomputed with the RDKit on the rendering machine. Any difference from
+     stages 1–3 stops the run, so rendering on a different machine cannot silently change
+     labels.
+   - **2D layout:** RDKit's default depictor (CoordGen is available as an option), followed
+     by a seeded rotation and an optional left-right mirror image of the coordinates. Both
+     leave the label unchanged, and RDKit recomputes wedge bonds from the coordinates, so a
+     mirrored drawing still shows the correct stereochemistry.
+   - **Aromatic depiction.** In `kekule` style every aromatic ring is drawn with
+     alternating double bonds. In `circle` style **every** ring whose bonds are all aromatic
+     is drawn with single bonds and a circle inside: benzene, and also pyridine,
+     thiophene, pyrrole, and each ring of a fused system. RDKit 2026.09 has no built-in
+     option for circles, so the renderer draws them: centre at the ring's centroid, radius
+     a set fraction of the ring's inscribed radius, same line width as the bonds. Circling
+     only benzene rings would make "has a circle" a positive-only cue. Heteroatoms in
+     circled rings keep their hydrogens (pyrrole's N is still drawn as NH).
+   - **Style assignment** (`style_assignment: balanced`): within each split and class,
+     molecules are put in order (training molecules by `subset_rank`, others in a seeded
+     random order). The molecule at position *p* gets style `styles[(p + r) mod 2]` for
+     render *r*. With two renders, every molecule has one Kekulé and one circle image. With
+     one render (dev), styles alternate, so every split, class, and nested learning-curve
+     subset is balanced to within one image. The run fails if any split and class is
+     further out of balance.
+   - **Domain randomization** at render time: see section 6.
+   - **Fixed choices:** black atom labels (`atom_palette: bw`), since colored labels would
+     become lighter grays after grayscale conversion and textbook photos have black ink;
+     stereo bonds drawn where stereochemistry is defined (`stereo: draw`); fonts from
+     pinned files under `data/raw/fonts/` (their SHA-256 is checked once pinned and always
+     recorded). With no fonts configured, RDKit's bundled FreeSans is used (as the tests
+     do).
+   - **Seeds:** every image's parameters come from its own random stream, seeded by the
+     config seed, the molecule's ChEBI number, and the render index. Images do not depend
+     on row order, and any image can be regenerated from its metadata row
+     (`render_molecules.render_from_metadata`).
+
+   *Stage 4 is implemented in `aliciadata_vision.data.render_molecules` (drawing in
+   `aliciadata_vision.data.depiction`).*
+9. **Write metadata** for every image (`image_metadata.csv`):
+   - **Identity:** `image_id` (e.g. `CHEBI_15377_r0`; it contains neither the label nor the
+     split, so file names cannot leak them) and file path.
+   - **Molecule:** ID, name, SMILES, InChIKey, label, split, split group, `subset_rank`,
+     stratum, scaffold, ring count, heavy atoms, formal charge, six-membered-ring flag,
+     `quinone_like`, fragments removed, number of heteroatoms.
+   - **Rendering:** render index, image seed, and every rendering parameter (one column
+     each), plus the font file.
+   - **Measured on the drawing:** bond length and line width in pixels, number of stereo
+     bonds drawn, ink fraction.
+   - **Ring counts:** aromatic, benzene, and heteroaromatic rings, and circles drawn.
+   - **Ring regions:** every ring's polygon and box in image pixels (section 9), as JSON.
+
+   Images inherit their molecule's split. The run checks that every molecule has exactly
+   the configured number of images, all in its manifest split, with no split group in more
+   than one split. `render_summary.json` records the RDKit and Pillow versions, the resolved
+   render config and its hash, the font hashes, the split manifest's hash (tying the images
+   to one exact split), style counts per split and class, and per-class statistics used to
+   check confounds (section 15).
 
 Generation is deterministic given its config and seed. Each dataset also records its data
 version, the SMARTS query, the RDKit version, and a log of excluded molecules with reasons
-(parse/sanitize failure, radical) and the aromaticity-audit disagreements.
+(parse/sanitize failure, radical) and the aromaticity-audit disagreements. Rendering has its
+own version (`render.version`), separate from `data_version`, which covers only labeling and
+splitting.
 
 ---
 
@@ -270,13 +324,56 @@ is reported as part of the method.
 Training-time augmentation is separate from preprocessing and is switchable per family so
 each can be ablated:
 
-- **Domain randomization** (at render time): fonts, line widths, bond styles, aromatic
-  depiction, atom labels, canvas size, margins.
-- **Photo-realistic degradation** (at training time): paper texture and tint, uneven lighting,
-  perspective warp, blur, sensor noise, JPEG compression, halftone, bleed-through,
+- **Domain randomization** (at render time, implemented in stage 4): see below.
+- **Photo-realistic degradation** (at training time, planned): paper texture and tint, uneven
+  lighting, perspective warp, blur, sensor noise, JPEG compression, halftone, bleed-through,
   distractor text.
 
-<!-- TODO(human): state how augmentation parameters were justified (physics of printing/photography, or a set-aside "look but don't score" photo subset). -->
+### Render-time domain randomization
+
+Each family is switched on or off in `render.randomization`. A family that is off uses the
+value in `render.defaults`, which is close to the ACS Document 1996 drawing style used by
+many journals and textbooks. Random values for every family are drawn in a fixed order
+whether or not the family is on, so switching one family off (an ablation) leaves every
+other family's values for each image unchanged.
+
+| Family | Parameter | Range (default config) | When off |
+|---|---|---|---|
+| `layout` | rotation; left-right mirror; 2D layout generator | 0–360°; p = 0.5; RDKit only | 0°, no mirror, RDKit |
+| `lines` | bond line width, as a fraction of the mean bond length | 0.03–0.08 | 0.042 |
+| `bond_spacing` | double-bond spacing (RDKit `multipleBondOffset`), fraction of bond length | 0.12–0.25 | 0.18 |
+| `font` | font file (uniform over `render.fonts`); label size (RDKit `baseFontSize`) | 4 fonts; 0.5–0.8 | first font; 0.6 |
+| `atom_labels` | terminal methyls as `CH3`; every carbon labeled (`C`, `CH`, `CH2`) | p = 0.2; p = 0.1 | neither |
+| `comic` | RDKit `comicMode` (hand-drawn look) | p = 0.1 | off |
+| `canvas` | blank margin, fraction of the canvas | 0.03–0.20 | 0.05 |
+| `circle` | aromatic circle radius, fraction of the ring's inscribed radius | 0.55–0.70 | 0.62 |
+
+The bond line width is never below `render.min_line_width_px` (1 px). Large molecules are
+drawn small, and without this limit their lines would almost disappear. Font sizes are
+limited to `render.font_px_limits` (4–64 px), wide enough that the label-size randomization
+is not undone by clamping.
+
+**How the ranges were chosen.** From published drawing conventions, without looking at
+photo-set performance or at the photos:
+- **Line width and bond spacing:** ACS Document 1996 (the ChemDraw style sheet) uses a 0.6 pt
+  line for a 14.4 pt bond, about 4% of the bond length, and double-bond spacing of 18% of
+  the bond length. The ranges span thinner and heavier print around those values.
+- **Label size:** the ACS label font (10 pt Arial with a 14.4 pt bond) sets the scale;
+  RDKit's own default label size is 0.6.
+- **Fonts:** a sans-serif (Liberation Sans, metric-compatible with Arial), a serif
+  (Liberation Serif) as in many older textbooks, DejaVu Sans, and a typewriter face
+  (Courier Prime).
+- **Rotation, mirror and margin:** none of these changes what a diagram shows, and photos
+  are cropped with varying tightness.
+- **Explicit carbons and comic mode:** these stand in for older books that write out carbon
+  atoms and for hand-drawn diagrams.
+
+<!-- TODO(human): confirm the ACS Document 1996 figures against the ChemDraw style sheet and the IUPAC 2008 graphical-representation recommendations (Brecher, Pure Appl. Chem. 80, 277), and add the citations. -->
+
+No "look but don't score" photo subset was used. Translation, blur, noise, and paper effects
+belong to training-time degradation, not to rendering.
+
+<!-- TODO(human): state how the training-time degradation parameters are justified when that stage is built. -->
 
 ---
 
@@ -298,8 +395,9 @@ Device selection goes through one helper that tries CUDA, then MPS, then CPU. Th
 last checkpoints store model and optimizer state, epoch, config hash, and metrics, and are
 loaded with `weights_only=True`.
 
-**Learning curves** train on nested subsets of the training molecules (for example 50, 100,
-250, 500, 1k, 5k per class) with the same validation and test sets.
+**Learning curves** train on nested subsets of the training molecules (50, 100, 250, 500,
+1,000, 2,000, 4,000, and all, about 4,447 per class) with the same validation and test sets.
+A subset includes every image of each molecule in it.
 
 ---
 
@@ -319,6 +417,22 @@ loaded with `weights_only=True`.
   functions take a generic mask or box, so they also work on photos if ring boxes are added
   later. Includes a model-parameter randomization sanity check. Qualitative examples are
   chosen by a documented rule, never by hand.
+- **Ring regions** (implemented: `aliciadata_vision.utils.regions`). Stage 4 stores, for each
+  image, every ring's polygon (its atoms' drawn positions, in ring order) and bounding box
+  (grown by half a line width), in image pixels with the origin at the top-left:
+
+  ```json
+  {"image_size": [256, 256],
+   "regions": [{"kind": "benzene", "box": [x0, y0, x1, y1], "polygon": [[x, y], ...]}, ...]}
+  ```
+
+  `kind` is `benzene` (a match of the label SMARTS), `heteroaromatic`, `aromatic_other`,
+  `quinone_like`, `nonaromatic_6`, or `other_ring`. Storing the non-benzene rings too makes
+  it possible to ask whether a model attends to the benzene ring specifically or to any
+  hexagon. Photo boxes drawn by hand would use the same format with `polygon: null`. Masks
+  are rasterized on demand (`rasterize`), not stored. `transform_regions` applies the
+  shared preprocessing's resize-and-pad to the regions, so masks stay aligned with
+  preprocessed images.
 - **Synthetic-to-real gap:** every model is evaluated on both the synthetic test set and the
   photos, and the gap is reported for every condition.
 
@@ -368,10 +482,7 @@ sections. Unknown keys are errors, and loaded configs are immutable.
 | `labeling` | positive SMARTS, aromaticity model, audit model |
 | `sampling` | molecules per class (`max` or a number), heavy-atom bin width, ring-count matching and cap, minimum fraction of hard negatives |
 | `split` | `random` or `scaffold`, train/val/test fractions (must sum to 1) |
-| `render` | image size, renders per molecule, aromatic styles (`kekule`, `circle`) |
-
-Rendering style randomization (fonts, line widths, comic mode, ...) will be added to `render`
-with the renderer.
+| `render` | render version, image size, renders per molecule, aromatic styles (`kekule`, `circle`) and their assignment, atom palette, stereo, font files (with SHA-256), line-width and font-size limits, `defaults`, and `randomization` (one switchable family per factor; section 6) |
 
 ---
 
@@ -420,3 +531,24 @@ output/<run_id>/
   points, so small differences between models on photos are usually not meaningful.
 - **Photo labels follow the human's reading** of each diagram using the definition in §3;
   they are not computed from structure.
+- **Possible depiction cues in the synthetic data.** Sampling matched size and ring count
+  between the classes, but not the following. Each is recorded per image, summarized per
+  class in `render_summary.json`, and should be used to break down results:
+  - *Circles.* In circle style every positive has at least one circle, but a negative has one
+    only if it has an aromatic ring (e.g. pyridine, thiophene). If few negatives do, "any
+    circle" alone would separate the classes well (`fraction_molecules_with_aromatic_ring`,
+    `n_circles_drawn`).
+  - *Stereo bonds.* Many negatives in ChEBI are sugars, steroids, or terpenes with many
+    stereocentres, so wedge and hash bonds may be more common in negatives
+    (`n_stereo_bonds_drawn`).
+  - *Heteroatom labels.* Sugar-like negatives carry many O and OH labels, so text density may
+    differ by class (`n_heteroatoms`).
+  - *Drawing scale.* Molecules are scaled to fit the canvas, so bond length in pixels falls as
+    molecules get larger. Size is matched between classes, so this is not a label cue, but
+    line width and label size scale with it (`bond_length_px`).
+- **Rendering details.** Aromatic circles are drawn smoothly even in comic mode. In circle
+  style, each ring of a fused aromatic system gets its own circle (a common textbook
+  convention, though not the only one). Kekulé style always uses RDKit's chosen Kekulé
+  structure. Pixel output can differ slightly between operating systems (font
+  anti-aliasing), so determinism is guaranteed on one machine and RDKit build, not across
+  platforms.
