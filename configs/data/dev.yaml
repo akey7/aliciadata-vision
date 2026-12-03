@@ -41,12 +41,12 @@ split:
   val_fraction: 0.15
   test_fraction: 0.15
 
-# Same rendering settings as default.yaml except one render per molecule (styles alternate
-# across molecules, balanced within each split and class).
+# Same rendering settings as default.yaml: two renders per molecule, one Kekule and one
+# circle image each, so the depiction-style training conditions can be tried on dev.
 render:
   version: "1"
   image_size: 256
-  renders_per_molecule: 1
+  renders_per_molecule: 2
   aromatic_styles: [kekule, circle]
   style_assignment: balanced
   atom_palette: bw

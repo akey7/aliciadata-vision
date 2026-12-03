@@ -244,9 +244,9 @@ Every decided case gets a unit test.
    - **Style assignment** (`style_assignment: balanced`): within each split and class,
      molecules are put in order (training molecules by `subset_rank`, others in a seeded
      random order). The molecule at position *p* gets style `styles[(p + r) mod 2]` for
-     render *r*. With two renders, every molecule has one Kekulé and one circle image. With
-     one render (dev), styles alternate, so every split, class, and nested learning-curve
-     subset is balanced to within one image. The run fails if any split and class is
+     render *r*. With two renders (both data configs), every molecule has one Kekulé and one
+     circle image. With one render, styles alternate, so every split, class, and nested
+     learning-curve subset is balanced to within one image. The run fails if any split and class is
      further out of balance.
    - **Domain randomization** at render time: see section 6.
    - **Fixed choices:** black atom labels (`atom_palette: bw`), since colored labels would

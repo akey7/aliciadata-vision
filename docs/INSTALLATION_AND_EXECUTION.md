@@ -127,7 +127,7 @@ The project uses the **3-star** entries, which ChEBI curators have checked by ha
 | Config | Molecules per class | Renders per molecule | Use |
 |---|---|---|---|
 | `configs/data/default.yaml` (`chebi_v1`) | `max`: every matched pair available (6,353 on the 2026-11-05 file) | 2 (one Kekulé, one circle) | Experiments |
-| `configs/data/dev.yaml` (`chebi_v1_dev`) | 500 | 1 (styles alternate) | Writing and debugging code; not for results |
+| `configs/data/dev.yaml` (`chebi_v1_dev`) | 500 | 2 (one Kekulé, one circle) | Writing and debugging code; not for results |
 
 Both use data version 1: molecules with 3–40 heavy atoms made only of C, H, N, O, S, P, F,
 Cl, Br and I, and a 70/15/15 scaffold split. Both use render version 1: both aromatic
