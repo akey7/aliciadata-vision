@@ -95,7 +95,14 @@ Otherwise the diagram is **negative (label 0)**.
   aromaticity model**.
 - Default query: `c1ccccc1` (six aromatic carbons in a ring).
 - Before labeling, multi-fragment records (salts, mixtures) are reduced to their **largest
-  fragment** (RDKit `LargestFragmentChooser`), so counterions are neither labeled nor drawn.
+  fragment** (RDKit `LargestFragmentChooser`, which picks by atom count), so counterions are
+  neither labeled nor drawn. In a mixture, the larger component decides the label, even if
+  the smaller one contains a benzene ring.
+- **`quinone_like`** (metadata, not a label) is true if any ring has six carbons, is not
+  itself aromatic, has at least two unsaturated ring bonds (double bonds, or aromatic bonds
+  shared with a fused ring), and has at least one exocyclic double bond. This covers
+  1,4- and 1,2-benzoquinone, cyclohexadienones, naphthoquinones and anthraquinone, and
+  excludes cyclohexenone and cyclohexanone.
 - Molecules with **radical electrons** are excluded and logged.
 - Molecules that fail to parse or sanitize are excluded and logged with a reason.
 - **Aromaticity audit:** each molecule is also labeled with RDKit's *simple* aromaticity
@@ -140,7 +147,13 @@ Every decided case gets a unit test.
    electrons.
 4. **Label** with the SMARTS query (default aromaticity model), run the aromaticity audit
    against the simple model, and set the `quinone_like` flag.
-5. **Deduplicate** by InChIKey (or canonical SMILES) *before* splitting.
+5. **Deduplicate** *before* splitting, by the first block of the InChIKey (atom
+   connectivity) by default. Stereoisomers render as near-identical diagrams, so they are
+   merged rather than allowed into different splits (`filters.dedupe_key:
+   inchikey_connectivity`; `inchikey` keeps them separate). The first record in source order
+   is kept. If molecules sharing a key had different labels, all of them would be dropped.
+
+   *Stage 1 (steps 1–5) is implemented in `aliciadata_vision.data.prepare_molecules`.*
 6. **Split** at the molecule level, so all renderings of one molecule land in the same split:
    - `random`: random molecule split;
    - `scaffold`: Bemis–Murcko scaffold split (whole scaffolds go to one split).

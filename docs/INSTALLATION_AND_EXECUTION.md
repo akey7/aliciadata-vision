@@ -117,10 +117,10 @@ The project uses the **3-star** entries, which ChEBI curators have checked by ha
      every data config that uses the file. Once a hash is set, the pipeline refuses any other
      file, so a later re-download cannot silently change the dataset.
 
-- **SDF property names:** the configs set `source.id_property: chebi_id` and
-  `source.name_property: chebi_name`. These are not yet checked against the current file. If
-  the loader reports a missing property, it lists the properties that exist; update the
-  configs to match.
+- **SDF property names:** each record carries `ChEBI ID`, `ChEBI NAME` and `STAR` (checked
+  against the 2026-11-05 file). The configs set `source.id_property: "ChEBI ID"` and
+  `source.name_property: "ChEBI NAME"`. If a future release renames them, the loader stops
+  and lists the properties that exist.
 
 ### Data configs
 
@@ -133,15 +133,31 @@ Both use data version 1: molecules with 3–40 heavy atoms made only of C, H, N,
 Cl, Br and I, a 70/15/15 random molecule split, and both aromatic depiction styles. All
 settings are listed and validated in `src/aliciadata_vision/data/config.py`.
 
-### 3.2 Generate the synthetic dataset (planned)
+### 3.2 Generate the synthetic dataset
 
-This step will label molecules with RDKit, deduplicate them, split them (random or scaffold),
-and render the images with recorded rendering parameters.
+Generation runs in stages. Each stage reads a data config and writes under `data/`.
+
+**Stage 1: prepare molecules.** Checks the source file's SHA-256, then sanitizes,
+standardizes, filters, labels and deduplicates every ChEBI record:
 
 ```bash
-# Placeholder: command and config path will be confirmed when the code exists.
-uv run python -m aliciadata_vision.data.generate --config configs/data/default.yaml
+uv run python -m aliciadata_vision.data.prepare_molecules --config configs/data/dev.yaml
+uv run python -m aliciadata_vision.data.prepare_molecules --config configs/data/default.yaml
 ```
+
+It writes to `data/interim/<config name>/`:
+
+| File | Contents |
+|---|---|
+| `molecules.csv` | One row per kept molecule: ChEBI ID and name, canonical SMILES, InChIKey, label, audit label, `quinone_like`, heavy atoms, ring count, six-membered-ring flag, Murcko scaffold, whether fragments were removed |
+| `excluded.csv` | Every dropped record with its reason (parse or sanitize failure, radical, disallowed element, size, duplicate, ...) |
+| `summary.json` | Counts by label and exclusion reason, aromaticity-audit disagreements, source checksum, RDKit version |
+
+It refuses to replace existing files unless you add `--overwrite`. After the first run of
+`default.yaml`, record the aromaticity-audit count from `summary.json` in
+[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#3-label-definition).
+
+**Later stages (planned):** balanced sampling, splitting, and rendering.
 
 ### 3.3 Textbook photographs (case study)
 

@@ -114,10 +114,21 @@ packages = ["aliciadata_vision"]
 strict = true
 warn_unreachable = true
 pretty = true
+# Lets `follow_imports = "skip"` below also apply to stub (.pyi) packages. Only affects
+# modules whose follow_imports is changed, so it has no effect elsewhere.
+follow_imports_for_stubs = true
 
 [[tool.mypy.overrides]]
 # Third-party packages without type information.
-module = ["rdkit.*", "captum.*", "sklearn.*"]
+module = ["captum.*", "sklearn.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# RDKit 2026.09 ships a `rdkit-stubs` package whose rdmolfiles.pyi has a syntax error
+# (duplicate parameters in GetText), which stops mypy entirely. Skip RDKit's stubs and treat
+# it as untyped (Any), as the code already assumes. Revisit when RDKit fixes the stubs.
+module = ["rdkit", "rdkit.*"]
+follow_imports = "skip"
 ignore_missing_imports = true
 
 # ---------------------------------------------------------------------------
