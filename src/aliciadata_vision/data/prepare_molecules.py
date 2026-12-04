@@ -218,6 +218,7 @@ def _summarize(
         "quinone_like": int(molecules["quinone_like"].sum()),
         "fragments_removed": int(molecules["fragments_removed"].sum()),
         "negatives_with_six_membered_ring": int(negatives["has_six_membered_ring"].sum()),
+        "negatives_with_aromatic_ring": int(negatives["has_aromatic_ring"].sum()),
     }
 
 

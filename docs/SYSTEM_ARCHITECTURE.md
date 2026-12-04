@@ -115,7 +115,10 @@ Otherwise the diagram is **negative (label 0)**.
   every generated dataset, because aromaticity perception can change between RDKit releases.
   Changing the labeling or splitting logic bumps the data version.
 
-Decisions in this section and the edge-case table below form **data version 1**.
+Decisions in this section and the edge-case table below formed **data version 1** and are
+unchanged in **data version 2** (current). Version 2 changes only sampling (section 4,
+step 6): it adds a minimum share of negatives with an aromatic ring. The label definition is
+the same.
 
 ### Edge cases
 
@@ -167,21 +170,95 @@ Every decided case gets a unit test.
    `sampling.ring_count_cap`, so rare many-ring molecules share one group). Within every
    stratum, equal numbers of positives and negatives are drawn, so size and ring count
    cannot separate the classes. Each stratum contributes in proportion to its capacity
-   (the smaller of its two class counts). Within a stratum, negatives with a six-membered
-   ring are taken first, up to `sampling.min_hard_negative_fraction`; the run fails if that
-   minimum cannot be met overall. `molecules_per_class: max` (the default config) takes
-   every matched pair available; an integer takes fewer. Chosen to stay with ChEBI only:
-   adding ChEMBL mainly for positives would make "source database" correlate with the
-   label.
+   (the smaller of its two class counts). Negatives are taken in three steps:
+   1. **aromatic negatives** (an aromatic ring that is not benzene: pyridine, thiophene,
+      pyrrole, ...): exactly `sampling.aromatic_negative_fraction` of *all* negatives (data
+      version 2). They are spread across strata as evenly as possible relative to each
+      stratum's quota ("water-filling"): every stratum gets the same share, except strata
+      with too few aromatic negatives, which give all they have while the others make up
+      the difference;
+   2. within each stratum, **hard negatives** (a six-membered ring), until
+      `sampling.min_hard_negative_fraction` of its quota is reached, counting hard negatives
+      already taken in step 1;
+   3. any remaining negatives in the stratum, at random.
+
+   Every positive has an aromatic ring, and in circle style every aromatic ring gets a
+   circle, so without step 1 "has an aromatic ring" (or "has a circle") would separate most
+   of the classes. In data version 1, only 27% of the dev set's negatives had one.
+   `sampling_summary.json` reports the achieved fraction and
+   `aromatic_negative_fraction_max`, the most the strata can supply at this
+   `molecules_per_class`. The run fails if the aromatic target exceeds that maximum, or if
+   the hard-negative fraction is below its minimum. A setting of 0 reproduces data version 1
+   exactly. Chosen to stay with ChEBI only: adding ChEMBL mainly for positives would make
+   "source database" correlate with the label.
+
+   **Chosen values (decided 2026-12-03): 65% aromatic negatives, 2,800 molecules per
+   class.** The fraction *f* trades off two shortcuts. "Has an aromatic ring → positive"
+   reaches a balanced accuracy of about 1 − *f*/2. But every aromatic negative is
+   heteroaromatic, while only about 31% of positives have a heteroaromatic ring (v1 dev
+   render), so "has a heteroaromatic ring → negative" reaches about (*f* + 0.69)/2. The two
+   are equally weak, about 0.67 each, at *f* ≈ 0.65. Pushing *f* towards 1 would remove the
+   first shortcut but create the second, and would leave few aliphatic negatives (sugars,
+   terpenes, cyclohexanes), which textbook negatives probably include. Only about 2,100
+   aromatic negatives sit in usable strata, so the strata allow about 0.32 at the full
+   6,353 per class, about 0.63 at 3,000, and about 0.665 at 2,800 (estimated from
+   `sampling_strata.csv`). Hence `molecules_per_class: 2800` in `default.yaml`, and the same
+   *f* in `dev.yaml` so dev negatives look like the experiment's. Cost: about half the
+   matched data; the largest training set is about 1,960 molecules per class.
 
    *Stage 2 is implemented in `aliciadata_vision.data.sample_molecules`.*
-   On the 2026-11-05 ChEBI file (`default.yaml`, seed 20261203), matching allows **6,353
-   molecules per class** (12,706 total) from 29 of 43 strata. Matching worked as intended:
-   mean heavy atoms 22.75 (negatives) vs 22.81 (positives), mean rings 2.65 vs 2.66.
-   79.6% of sampled negatives have a six-membered ring (minimum 30%), and 200 are
-   `quinone_like`. Because positives all contain a six-membered ring, the remaining 20% of
-   negatives (no six-membered ring) are the one subgroup a "has a hexagon" shortcut would
+   Data version 1 on the 2026-11-05 ChEBI file (`default.yaml`, seed 20261203): matching
+   allowed **6,353 molecules per class** (12,706 total) from 29 of 43 strata. Matching
+   worked as intended: mean heavy atoms 22.75 (negatives) vs 22.81 (positives), mean rings
+   2.65 vs 2.66. 79.6% of sampled negatives had a six-membered ring (minimum 30%), and 200
+   were `quinone_like`. Because positives all contain a six-membered ring, the remaining 20%
+   of negatives (no six-membered ring) are the one subgroup a "has a hexagon" shortcut would
    still classify correctly; results should be reported for that subgroup separately.
+   Data version 2 (`default.yaml`, 2,800 per class): the strata allow at most 0.665
+   aromatic negatives (as estimated). A first run, before the fraction was made exact,
+   reached 0.653 aromatic and 0.804 hard negatives, with matched size (22.79 vs 22.84 heavy
+   atoms) and rings (2.66 vs 2.67). Final values (`data/interim/chebi_v2/sampling_summary.json`,
+   exact fraction): **2,800 molecules per class** (5,600 total) from 29 of 43 strata, out of
+   22,138 molecules available. Aromatic negatives exactly 0.65 (1,820 of 2,800; the strata
+   allow 0 to 0.665, from 2,112 aromatic negatives available), and 0.8046 hard negatives;
+   62 negatives are `quinone_like`. Size and ring count stay matched: mean heavy atoms
+   22.79 (negatives) vs 22.84 (positives), median 22 in both; mean rings 2.66 vs 2.67.
+   Heteroatoms are not matched: mean 7.84 vs 5.92, median 7 vs 5 (section 15). Zero
+   disagreements between the two aromaticity models. Capacity report (largest exact
+   aromatic fraction the strata allow): 0.998 at 500 per class, 0.943 at 1,000, 0.880 at
+   1,500, 0.816 at 2,000, 0.720 at 2,500, 0.665 at 2,800, 0.633 at 3,000, and 0.321 at the
+   maximum of 6,353.
+
+   **Heteroatom matching (evaluated, not adopted).** With
+   `sampling.match_heteroatoms: true`, the strata gain a third key, the heteroatom count
+   (non-carbon heavy atoms, each drawn as a text label) in bins of
+   `sampling.heteroatom_bin_width`, with counts from `sampling.heteroatom_cap` up sharing
+   one bin (e.g. `heavy_020-024|rings_2|het_04-05`). Then atom-label density cannot separate
+   the classes either. It is off in the v2 configs. To decide whether the cost in data is
+   worth it, every `sampling_summary.json` has a capacity report
+   (`capacity_by_molecules_per_class`): for several values of `molecules_per_class`, the
+   range of exact aromatic fractions the strata allow. The minimum is above 0 when some
+   strata have too few negatives *without* an aromatic ring; the sampler then takes more
+   aromatic negatives there and fewer elsewhere. Two probe configs
+   (`configs/data/probe_heteroatoms_w2.yaml` and `_w3.yaml`, bin widths 2 and 3) produce
+   these reports with matching on. **Decision (2026-12-04): not adopted.** The data stay at
+   version 2 (`chebi_v2`: no heteroatom matching, 2,800 per class, aromatic fraction 0.65).
+   The shortcut-cue baselines (section 9, runs 2 and 3) showed that the heteroatom signal
+   comes from heteroatoms drawn inside rings, mostly in the heteroaromatic hard negatives,
+   which is a fair cue. Labels outside rings, the cue that matching would remove, were close
+   to chance. Matching on ring heteroatoms would remove the feature that makes the hard
+   negatives hard. The option and the probe configs stay in the code for reference.
+
+   **Evaluation rules (data version 2).** Synthetic-test results are also reported
+   separately for:
+   - negatives with and without an aromatic ring (`has_aromatic_ring` in
+     `image_metadata.csv`), so any remaining "aromatic ring present" shortcut shows up as a
+     gap between the two groups;
+   - positives with and without a heteroatom in a ring (`n_ring_heteroatoms` > 0, derived
+     from the SMILES by `aliciadata_vision.data.molecules.split_heteroatoms`). A model that
+     learned "any heterocycle → negative" instead of looking at the hexagon itself would do
+     worse on positives that also contain a heterocycle (e.g. a benzene ring plus a
+     pyridine), which are common in drug-like molecules and textbooks.
 7. **Split** at the molecule level, so all renderings of one molecule land in the same split
    (70/15/15 by default):
    - `scaffold` (**default; used for the main results**): molecules sharing a Bemis–Murcko
@@ -215,20 +292,85 @@ Every decided case gets a unit test.
    a seeded random `subset_rank` per class; the subset of size *n* is the molecules with
    rank below *n*, so each smaller subset is contained in every larger one. Validation and
    test sets stay the same for every point. Planned sizes per class: 50, 100, 250, 500,
-   1,000, 2,000, 4,000, and all (about 4,447 with 6,353 per class). These sizes will live
+   1,000, and all (about 1,960 with 2,800 per class in data version 2). These sizes will live
    in the experiment configs.
 
    *Stage 3 is implemented in `aliciadata_vision.data.split_molecules`.*
-8. **Render** each molecule one or more times with seeded, recorded rendering parameters:
-   aromatic depiction (circle vs Kekulé), font, line width, padding, canvas size, atom-label
-   conventions, coordinate seed, and optional domain randomization.
-9. **Write metadata** for every image: molecule ID, SMILES, label, `quinone_like` flag,
-   rendering parameters, atom count, ring counts, scaffold, and the 2D atom coordinates
-   needed for ring masks.
+8. **Render** each molecule `render.renders_per_molecule` times (2 by default) with RDKit's
+   Cairo drawer, as 8-bit grayscale PNGs (256 × 256 by default).
+   - **Check first.** Each molecule's SMILES is parsed again, and its SMARTS label and
+     InChIKey are recomputed with the RDKit on the rendering machine. A changed label or a
+     changed InChIKey connectivity block (the dedupe key) stops the run, so rendering on a
+     different machine cannot silently change labels. A difference only in the InChIKey's
+     stereo layer is logged and listed in `render_summary.json`, not treated as an error.
+     Stage 1 computed InChIKeys from the SDF structure, and stereo read from its 2D
+     coordinates (for example cis/trans double bonds inside macrocycles such as porphyrins)
+     is not always kept in SMILES.
+   - **2D layout:** RDKit's default depictor (CoordGen is available as an option), followed
+     by a seeded rotation and an optional left-right mirror image of the coordinates. Both
+     leave the label unchanged, and RDKit recomputes wedge bonds from the coordinates, so a
+     mirrored drawing still shows the correct stereochemistry.
+   - **Aromatic depiction.** In `kekule` style every aromatic ring is drawn with
+     alternating double bonds. In `circle` style **every** ring whose bonds are all aromatic
+     is drawn with single bonds and a circle inside: benzene, and also pyridine,
+     thiophene, pyrrole, and each ring of a fused system. RDKit 2026.09 has no built-in
+     option for circles, so the renderer draws them: centre at the ring's centroid, radius
+     a set fraction of the ring's inscribed radius, same line width as the bonds. Circling
+     only benzene rings would make "has a circle" a positive-only cue. Heteroatoms in
+     circled rings keep their hydrogens (pyrrole's N is still drawn as NH).
+   - **Style assignment** (`style_assignment: balanced`): within each split and class,
+     molecules are put in order (training molecules by `subset_rank`, others in a seeded
+     random order). The molecule at position *p* gets style `styles[(p + r) mod 2]` for
+     render *r*. With two renders (both data configs), every molecule has one Kekulé and one
+     circle image. With one render, styles alternate, so every split, class, and nested
+     learning-curve subset is balanced to within one image. The run fails if any split and class is
+     further out of balance.
+   - **Domain randomization** at render time: see section 6.
+   - **Fixed choices:** black atom labels (`atom_palette: bw`), since colored labels would
+     become lighter grays after grayscale conversion and textbook photos have black ink;
+     **no stereo bonds** (`stereo: strip`, render version 2): stereochemistry is removed
+     from the drawing copy only, so no wedge or hash bonds are drawn. In render version 1
+     (`stereo: draw`), 64% of dev negatives had three or more stereo bonds against 16% of
+     positives (many ChEBI negatives are sugars, steroids, and terpenes), so wedge count
+     alone separated the classes noticeably. Labels and InChIKeys are unaffected; fonts from
+     pinned files under `data/raw/fonts/` (their SHA-256 is checked once pinned and always
+     recorded). With no fonts configured, RDKit's bundled FreeSans is used (as the tests
+     do).
+   - **Seeds:** every image's parameters come from its own random stream, seeded by the
+     config seed, the molecule's ChEBI number, and the render index. Images do not depend
+     on row order, and any image can be regenerated from its metadata row
+     (`render_molecules.render_from_metadata`). RDKit's comic mode jitters lines with the C
+     library's random generator, which would otherwise carry state from one drawing to the
+     next. It is reseeded from the image seed before each drawing.
+
+   *Stage 4 is implemented in `aliciadata_vision.data.render_molecules` (drawing in
+   `aliciadata_vision.data.depiction`).*
+9. **Write metadata** for every image (`image_metadata.csv`):
+   - **Identity:** `image_id` (e.g. `CHEBI_15377_r0`; it contains neither the label nor the
+     split, so file names cannot leak them) and file path.
+   - **Molecule:** ID, name, SMILES, InChIKey, label, split, split group, `subset_rank`,
+     stratum, scaffold, ring count, heavy atoms, formal charge, six-membered-ring flag,
+     aromatic-ring flag (`has_aromatic_ring`), `quinone_like`, fragments removed, number of
+     heteroatoms.
+   - **Rendering:** render index, image seed, and every rendering parameter (one column
+     each), plus the font file.
+   - **Measured on the drawing:** bond length and line width in pixels, number of stereo
+     bonds drawn, ink fraction.
+   - **Ring counts:** aromatic, benzene, and heteroaromatic rings, and circles drawn.
+   - **Ring regions:** every ring's polygon and box in image pixels (section 9), as JSON.
+
+   Images inherit their molecule's split. The run checks that every molecule has exactly
+   the configured number of images, all in its manifest split, with no split group in more
+   than one split. `render_summary.json` records the RDKit and Pillow versions, the resolved
+   render config and its hash, the font hashes, the split manifest's hash (tying the images
+   to one exact split), style counts per split and class, and per-class statistics used to
+   check confounds (section 15).
 
 Generation is deterministic given its config and seed. Each dataset also records its data
 version, the SMARTS query, the RDKit version, and a log of excluded molecules with reasons
-(parse/sanitize failure, radical) and the aromaticity-audit disagreements.
+(parse/sanitize failure, radical) and the aromaticity-audit disagreements. Rendering has its
+own version (`render.version`), separate from `data_version`, which covers only labeling and
+splitting.
 
 ---
 
@@ -251,6 +393,12 @@ Validation (the loader fails loudly on any violation):
 Photos carry no per-photo metadata beyond the label. The textbook sources are one list for
 the whole set, kept in the docs and shown in the review sheet header.
 
+**Depiction convention.** According to the human who assembled the set, the photographed
+diagrams draw benzene rings with alternating double bonds; none uses an inscribed circle.
+This was stated on 2026-12-03, before any model was evaluated on the photos, and is used
+only to interpret the depiction-style conditions (section 8). No setting was tuned on photo
+results.
+
 ---
 
 ## 6. Shared preprocessing (planned)
@@ -267,16 +415,97 @@ inference:
 Any photo-only step (such as cropping or deskewing) is a documented, config-gated option and
 is reported as part of the method.
 
+**Photo post-processing done before the pipeline.** The human processed the photos by hand
+before they were placed in `data/textbook_photos/`. This is part of the method and is
+reported with it, although no code in this repository does it:
+- every photo was converted to grayscale, so coloured text in the figures cannot become a
+  feature;
+- levels were adjusted for consistent contrast.
+
+Synthetic images get neither step outside the pipeline. Grayscale conversion (step 2) makes
+no difference to photos that are already gray.
+
+Uneven shadows and photos taken at an angle were left in **on purpose**, to see whether a
+model trained on clean renders can cope with messier real-world data. Adding a deskew or
+shadow-removal option for photos would therefore change the experiment. Such an option
+would have to be reported as a separate condition, not as the default.
+
 Training-time augmentation is separate from preprocessing and is switchable per family so
 each can be ablated:
 
-- **Domain randomization** (at render time): fonts, line widths, bond styles, aromatic
-  depiction, atom labels, canvas size, margins.
-- **Photo-realistic degradation** (at training time): paper texture and tint, uneven lighting,
-  perspective warp, blur, sensor noise, JPEG compression, halftone, bleed-through,
+- **Domain randomization** (at render time, implemented in stage 4): see below.
+- **Photo-realistic degradation** (at training time, planned): paper texture and tint, uneven
+  lighting, perspective warp, blur, sensor noise, JPEG compression, halftone, bleed-through,
   distractor text.
 
-<!-- TODO(human): state how augmentation parameters were justified (physics of printing/photography, or a set-aside "look but don't score" photo subset). -->
+### Render-time domain randomization
+
+Each family is switched on or off in `render.randomization`. A family that is off uses the
+value in `render.defaults`, which is close to the ACS Document 1996 drawing style used by
+many journals and textbooks. Random values for every family are drawn in a fixed order
+whether or not the family is on, so switching one family off (an ablation) leaves every
+other family's values for each image unchanged.
+
+| Family | Parameter | Range (default config) | When off |
+|---|---|---|---|
+| `layout` | rotation; left-right mirror; 2D layout generator | 0–360°; p = 0.5; RDKit only | 0°, no mirror, RDKit |
+| `lines` | bond line width, as a fraction of the mean bond length | 0.03–0.08 | 0.042 |
+| `bond_spacing` | double-bond spacing (RDKit `multipleBondOffset`), fraction of bond length | 0.12–0.25 | 0.18 |
+| `font` | font file (uniform over `render.fonts`); label size (RDKit `baseFontSize`) | 4 fonts; 0.5–0.8 | first font; 0.6 |
+| `atom_labels` | terminal methyls as `CH3`; every carbon labeled (`C`, `CH`, `CH2`) | p = 0.2; p = 0.1 | neither |
+| `comic` | RDKit `comicMode` (hand-drawn look) | p = 0.1 | off |
+| `canvas` | blank margin, fraction of the canvas | 0.03–0.20 | 0.05 |
+| `circle` | aromatic circle radius, fraction of the ring's inscribed radius | 0.55–0.70 | 0.62 |
+
+The bond line width is never below `render.min_line_width_px` (1 px). Large molecules are
+drawn small, and without this limit their lines would almost disappear. Font sizes are
+limited to `render.font_px_limits` (4–64 px), wide enough that the label-size randomization
+is not undone by clamping.
+
+**How the ranges were chosen.** From published drawing conventions, without looking at
+photo-set performance or at the photos:
+- **Line width and bond spacing:** ACS Document 1996 (the ChemDraw style sheet) uses a 0.6 pt
+  line for a 14.4 pt bond, about 4% of the bond length, and double-bond spacing of 18% of
+  the bond length. The ranges span thinner and heavier print around those values.
+- **Label size:** the ACS label font (10 pt Arial with a 14.4 pt bond) sets the scale;
+  RDKit's own default label size is 0.6.
+- **Fonts:** a sans-serif (Liberation Sans, metric-compatible with Arial), a serif
+  (Liberation Serif) as in many older textbooks, DejaVu Sans, and a typewriter face
+  (Courier Prime).
+- **Rotation, mirror and margin:** none of these changes what a diagram shows, and photos
+  are cropped with varying tightness.
+- **Explicit carbons and comic mode:** these stand in for older books that write out carbon
+  atoms and for hand-drawn diagrams.
+
+**Sources and checks** (researched 2026-12-04):
+- *ACS Document 1996:* fixed bond length 14.4 pt, line width 0.6 pt, bond spacing 18% of
+  the bond length, bold width 2 pt, hash spacing 2.5 pt; atom labels in 10 pt Arial. These
+  are the values of ChemDraw's "ACS Document 1996" style as reported by Revvity's ChemDraw
+  support pages, the Wikipedia chemistry structure-drawing style guide, and ChemAxon's
+  instructions for the ACS 1996 style. They agree with each other, but the ChemDraw style
+  sheet itself was not consulted.
+- *IUPAC:* J. Brecher, "Graphical representation standards for chemical structure diagrams
+  (IUPAC Recommendations 2008)", *Pure Appl. Chem.* **80**(2), 277–410 (2008),
+  doi:[10.1351/pac200880020277](https://doi.org/10.1351/pac200880020277). It gives ratios
+  rather than one style:
+  - double-bond separation above 33% of the bond length should be avoided (GR-1.6). The
+    `bond_spacing` range (12–25%) is within that;
+  - bond lines should be about as thick as the atom-label font's stroke, and never more
+    than four times or less than a quarter of it (GR-1.2);
+  - lines thinner than 0.5 pt should be avoided (GR-0.4). At the ACS bond length, the
+    lower end of the `lines` range (0.03 × 14.4 pt ≈ 0.43 pt) is slightly thinner than
+    that. This is deliberate, since the range is meant to cover thin print; it is outside
+    the IUPAC recommendation and was kept by decision (2026-12-04);
+  - bonds shorter than twice the atom-label height should be avoided (GR-1.1), and printed
+    text is usually 8–14 pt (GR-0.3).
+
+  Whether the label-size range keeps bonds at least twice the label height was not checked.
+
+
+No "look but don't score" photo subset was used. Translation, blur, noise, and paper effects
+belong to training-time degradation, not to rendering.
+
+<!-- TODO(human): state how the training-time degradation parameters are justified when that stage is built. -->
 
 ---
 
@@ -298,12 +527,138 @@ Device selection goes through one helper that tries CUDA, then MPS, then CPU. Th
 last checkpoints store model and optimizer state, epoch, config hash, and metrics, and are
 loaded with `weights_only=True`.
 
-**Learning curves** train on nested subsets of the training molecules (for example 50, 100,
-250, 500, 1k, 5k per class) with the same validation and test sets.
+**Learning curves** train on nested subsets of the training molecules (50, 100, 250, 500,
+1,000, and all, about 1,960 per class in data version 2) with the same validation and test
+sets.
+A subset includes every image of each molecule in it.
+
+### Depiction-style conditions (pre-declared, 2026-12-03)
+
+The default dataset has one Kekulé and one circle image of every molecule (section 4, step
+8). Which images are used for training is an experimental factor, chosen by filtering on the
+`aromatic_style` metadata column, so no re-rendering is needed:
+
+| Condition | Training and validation images | Role |
+|---|---|---|
+| **Mixed** | Both images of every molecule | **Primary.** The pre-declared condition for the photo case study and the headline results |
+| Kekulé only | The Kekulé image of every molecule | Declared ablation |
+| Circle only | The circle image of every molecule | Declared ablation: does a model trained only on circles transfer to alternating double bonds? |
+
+- **Why mixed is primary:** the aim is a benzene-ring recognizer that handles both common
+  conventions. The textbook photos use alternating double bonds (section 5), so they test
+  only the Kekulé half of what a mixed model has learned.
+- **Decided before any photo evaluation.** Early stopping and model selection use synthetic
+  validation images of the training condition's own style(s). All three conditions are
+  reported on the photos, whatever their results, so the primary condition cannot be
+  swapped after the fact.
+- **Synthetic test set:** results are reported as a training-style × test-style table. A
+  model trained on circles only and tested on Kekulé images directly measures whether it
+  learned "circle" rather than "six-carbon aromatic ring".
+- **Comparing conditions:** mixed training sees two images per molecule and the single-style
+  conditions see one. Comparisons report both the number of molecules and the number of
+  images, and learning curves are indexed by molecules per class.
 
 ---
 
 ## 9. Evaluation (planned)
+
+### Shortcut-cue baselines (implemented)
+
+Before any CNN is trained, `aliciadata_vision.evaluation.cue_baselines` measures how much of
+the label can be predicted from drawing properties a model can see without recognizing a
+benzene ring. These are the per-image metadata columns: heteroatom (atom-label) count,
+circles drawn, any aromatic ring, aromatic and heteroaromatic ring counts, ink fraction,
+bond length, line width, heavy atoms, ring count, and stereo bonds. `n_benzene_rings` is
+never used, since it encodes the label.
+
+- **Baselines:** each feature alone as the best single threshold, and logistic regression
+  and gradient boosting on six sets of cues:
+  - `non_ring_cues`: atom labels, size, ring count, ink, scale, stereo bonds;
+  - two parts of it, `heteroatoms_and_size` and `scale_and_ink`, to show which part
+    carries any signal;
+  - `ring_heteroatoms_and_size` and `nonring_heteroatoms_and_size`, which split the
+    heteroatom count into atoms inside a ring and atoms outside every ring (added after
+    run 2). A heteroatom in a ring is drawn on the ring and is part of what tells pyridine
+    or thiophene from benzene, so a model may fairly use it. A label outside every ring is
+    the shortcut. The two counts come from each molecule's SMILES and must add up to the
+    stage-1 heteroatom count, which checks that the SMILES is the molecule drawn;
+  - `shortcut_cues`: the non-ring cues plus "any aromatic ring" and the circle count.
+
+  Each is run on all images and on each depiction style separately (circle cues exist only
+  in circle style).
+- **No set may reconstruct the label.** Aromatic rings (or circles, one per aromatic ring in
+  circle style) minus heteroaromatic rings is the number of all-carbon aromatic rings, which
+  is the label. Each count is a fair cue on its own, but no model sees both; the code
+  refuses such a set.
+- **Splits:** fitted on train, scored on validation. The test split is never read, because
+  the result feeds a data-design decision.
+- **Scores:** balanced accuracy with a bootstrap 95% CI that resamples *molecules* (the
+  renders of one molecule are not independent), and ROC-AUC.
+- **Output:** `output/cue_baselines/<dataset>/cue_baselines.csv` and `.json`, the latter
+  with the primary result, the metadata file's SHA-256, git commit, and environment.
+
+**Decision rule for heteroatom matching (pre-declared 2026-12-03, before any result was
+seen).** The primary result is the balanced accuracy of the single `n_heteroatoms` threshold
+on all validation images of the v2 default dataset (`chebi_v2`). If its 95% CI lies at or
+below 0.60, the cue is weak: heteroatom matching is not adopted, and results are reported
+by heteroatom count. If the point estimate is 0.70 or above, matching is adopted (data
+version 3). Between the two, the human decides, also weighing the `non_ring_cues` models.
+Every other number is exploratory.
+
+**Run 1 (chebi_v2, 2026-12-04).** Primary: balanced accuracy 0.577 (95% CI 0.547–0.609),
+the middle zone, so the decision is the human's. Exploratory: gradient boosting on the
+non-ring cues reached 0.716 (0.688–0.744), logistic regression 0.634; heavy atoms, ring
+count, ink, bond length, and line width alone were near chance (0.45–0.52); "any aromatic
+ring" 0.664 and "any heteroaromatic ring → negative" 0.707. Run 1 also had an `all_cues`
+set that combined aromatic and heteroaromatic ring counts; it scored 1.0 because the pair
+reconstructs the label (above). That set was replaced after run 1 by the four sets above;
+the primary result is unaffected. The run-1 output is kept as
+`output/cue_baselines/chebi_v2_run1/`.
+
+**Run 2 (chebi_v2, 2026-12-04, all validation images).** Gradient boosting on
+`heteroatoms_and_size` reached 0.712 (0.682–0.743), the same as on all non-ring cues (0.716,
+0.688–0.744); logistic regression 0.642. On `scale_and_ink`, gradient boosting reached 0.530
+(0.507–0.554) and logistic regression 0.552 (0.522–0.582). The non-ring signal comes from
+heteroatom count relative to molecule size, not from rendering. Because the heteroatom
+count alone (0.577) and the linear model score lower, the signal is non-linear (something
+like label density). `shortcut_cues` reached 0.826 (gradient boosting) and 0.821 (logistic
+regression).
+
+Run 2 left one question open. By design, 65% of negatives have an aromatic ring and no
+benzene ring; those rings are mostly heteroaromatic, so they carry a heteroatom drawn on the
+ring. Part of the heteroatom signal may therefore be the fair cue that tells a heteroaromatic
+ring from benzene, not label density elsewhere. Run 3 adds the in-ring / outside-ring split
+to find out.
+
+**Rule for run 3 (pre-declared 2026-12-04, before run 3).** The deciding result is gradient
+boosting on `nonring_heteroatoms_and_size`, all validation images:
+
+- point estimate 0.70 or above: label density outside rings is a real shortcut, and
+  heteroatom matching is adopted (data version 3), matching on heteroatoms outside rings if
+  that is feasible, otherwise on the total;
+- 95% CI at or below 0.60: the shortcut is weak, matching is not adopted, and results are
+  reported by heteroatom count;
+- between the two: the human decides, also weighing `ring_heteroatoms_and_size`.
+
+Run 2's output is kept as `output/cue_baselines/chebi_v2_run2/`.
+
+**Run 3 (chebi_v2, 2026-12-04, all validation images).** Deciding result: gradient
+boosting on `nonring_heteroatoms_and_size`, 0.573 (0.541–0.605); logistic regression 0.581
+(0.548–0.615); the count outside rings alone 0.531 (0.513–0.550). On
+`ring_heteroatoms_and_size`, gradient boosting reached 0.820 (0.794–0.845) and logistic
+regression 0.700 (0.668–0.729); the in-ring count alone 0.656 (0.626–0.688). The deciding
+point estimate is far below 0.70, but the CI's upper end (0.605) is just above 0.60, so
+under the rule the decision fell to the human.
+
+**Decision (2026-12-04): heteroatom matching is not adopted** (section 4, step 6). Labels
+outside rings are a weak shortcut. The run-2 signal came from heteroatoms drawn in rings,
+mostly the ring atom that tells a heteroaromatic hard negative from benzene, which a model
+should use. At the molecule level, though, "a heteroatom in some ring" is coarser than "a
+letter in this hexagon": a model could learn "any heterocycle → negative". That is checked
+at evaluation by reporting positives with and without ring heteroatoms separately
+(section 4, step 6, evaluation rules).
+
+### General
 
 - **Metrics:** balanced accuracy (primary unless a config says otherwise), ROC-AUC, PR-AUC,
   F1, MCC, confusion matrices, and calibration (ECE, reliability diagrams).
@@ -319,6 +674,22 @@ loaded with `weights_only=True`.
   functions take a generic mask or box, so they also work on photos if ring boxes are added
   later. Includes a model-parameter randomization sanity check. Qualitative examples are
   chosen by a documented rule, never by hand.
+- **Ring regions** (implemented: `aliciadata_vision.utils.regions`). Stage 4 stores, for each
+  image, every ring's polygon (its atoms' drawn positions, in ring order) and bounding box
+  (grown by half a line width), in image pixels with the origin at the top-left:
+
+  ```json
+  {"image_size": [256, 256],
+   "regions": [{"kind": "benzene", "box": [x0, y0, x1, y1], "polygon": [[x, y], ...]}, ...]}
+  ```
+
+  `kind` is `benzene` (a match of the label SMARTS), `heteroaromatic`, `aromatic_other`,
+  `quinone_like`, `nonaromatic_6`, or `other_ring`. Storing the non-benzene rings too makes
+  it possible to ask whether a model attends to the benzene ring specifically or to any
+  hexagon. Photo boxes drawn by hand would use the same format with `polygon: null`. Masks
+  are rasterized on demand (`rasterize`), not stored. `transform_regions` applies the
+  shared preprocessing's resize-and-pad to the regions, so masks stay aligned with
+  preprocessed images.
 - **Synthetic-to-real gap:** every model is evaluated on both the synthetic test set and the
   photos, and the gap is reported for every condition.
 
@@ -339,7 +710,27 @@ The reviewer records notes (for example error categories such as "caption text",
 depiction", "label ambiguous", "poor photo quality") in a separate review file they own.
 Analysis code may read that file to count errors by category, but never changes labels.
 
-<!-- TODO(human): decide the review file's location and format. -->
+**Review file (decided 2026-12-04).**
+
+- **Location:** `reviews/<run id>.csv` at the repository root, one file per reviewed run.
+  The run ID is the same one as in the predictions table. The folder is outside `output/`
+  because review files are written by hand, while `output/` holds only generated files. No
+  code creates or edits these files. The reviewer creates the folder and the files.
+- **Format:** CSV, UTF-8, one row per reviewed photo, with these columns:
+
+  | Column | Content |
+  |---|---|
+  | `image_id` | the photo's ID, exactly as in the predictions table |
+  | `your_label_judgment` | the reviewer's own reading of the diagram: `1` (benzene ring), `0` (no benzene ring) or `unsure`. With blinding on, it is recorded before the model's answer is shown |
+  | `error_category` | empty if the model was right. Otherwise one of `caption_text`, `unusual_depiction`, `label_ambiguous`, `poor_photo_quality`, `other` |
+  | `notes` | free text |
+
+- **How it is used:** analysis code reads the file to count errors by category and to
+  compare the reviewer's judgment with the folder label. It never writes to the file and
+  never changes a photo's label. Where the judgment and the folder label disagree, that
+  is reported as such, and the reviewer decides what to do about it.
+- **Version control:** the files contain IDs and notes, not images. Whether to commit them
+  is the human's choice.
 
 ---
 
@@ -366,12 +757,9 @@ sections. Unknown keys are errors, and loaded configs are immutable.
 | `source` | ChEBI SDF path (relative to `data/`), release, expected SHA-256, SDF property names |
 | `filters` | allowed elements, heavy-atom range (3–40), largest fragment, radical exclusion |
 | `labeling` | positive SMARTS, aromaticity model, audit model |
-| `sampling` | molecules per class (`max` or a number), heavy-atom bin width, ring-count matching and cap, minimum fraction of hard negatives |
+| `sampling` | molecules per class (`max` or a number), heavy-atom bin width, ring-count matching and cap, minimum fraction of hard negatives, exact fraction of aromatic negatives (data version 2), optional heteroatom-count matching and its bins, and the sizes listed in the capacity report |
 | `split` | `random` or `scaffold`, train/val/test fractions (must sum to 1) |
-| `render` | image size, renders per molecule, aromatic styles (`kekule`, `circle`) |
-
-Rendering style randomization (fonts, line widths, comic mode, ...) will be added to `render`
-with the renderer.
+| `render` | render version, image size, renders per molecule, aromatic styles (`kekule`, `circle`) and their assignment, atom palette, stereo, font files (with SHA-256), line-width and font-size limits, `defaults`, and `randomization` (one switchable family per factor; section 6) |
 
 ---
 
@@ -412,11 +800,57 @@ output/<run_id>/
 
 ## 15. Known limitations
 
-- **Photo confounds cannot be measured statistically.** Source book, era, drawing convention,
-  captions, crop, paper color, lighting, focus, and camera are not recorded per photo. They
-  are examined only through attribution overlays and the human review. If one class comes
-  mostly from one book or era, photo-set accuracy may reflect that rather than the ring.
+- **The photos test one depiction convention.** All photos use alternating double bonds, so
+  photo-set results say nothing about how a model handles circle depictions; that is
+  measured only on synthetic images.
+- **Photo confounds cannot be measured statistically.** Captions, crop, shadows, viewing
+  angle, focus, and residual paper tone are not recorded per photo. They are examined only
+  through attribution overlays and the human review. All photos come from one textbook and
+  its solutions manual (both 2003) and were taken with one camera. Book and era therefore
+  cannot differ by class, but results describe that book's style. The photos were made
+  grayscale and contrast-adjusted, which removes colour cast. Shadows and angles vary on
+  purpose (section 6). Both classes were photographed in the same sessions, so lighting
+  conditions do not differ by class.
 - **Small photo set.** With about 400 photos, a 95% CI on accuracy is roughly ±3–5 percentage
   points, so small differences between models on photos are usually not meaningful.
 - **Photo labels follow the human's reading** of each diagram using the definition in §3;
   they are not computed from structure.
+- **Possible depiction cues in the synthetic data.** Sampling matched size and ring count
+  between the classes, but not the following. Each is recorded per image, summarized per
+  class in `render_summary.json`, and should be used to break down results:
+  - *Circles and aromatic rings.* In circle style every positive has at least one circle,
+    but a negative has one only if it has an aromatic ring (e.g. pyridine, thiophene). In
+    data version 1 only 27% of the dev set's negatives did, so "any circle" (or, in Kekulé style, "any
+    alternating ring") alone would have separated the classes well. Data version 2 takes
+    65% aromatic negatives (section 4, step 6), which weakens this cue (balanced accuracy
+    about 0.67) without removing it, and introduces an equally weak opposite cue
+    (heteroaromatic rings are more common in negatives). The aromatic share also varies
+    between strata where some have too few aromatic negatives. Results are
+    reported separately for negatives with and without an aromatic ring
+    (`has_aromatic_ring`, `n_circles_drawn`).
+  - *Stereo bonds.* Many negatives in ChEBI are sugars, steroids, or terpenes with many
+    stereocentres, so in render version 1 wedge and hash bonds were far more common in
+    negatives. Render version 2 draws no stereo bonds (`stereo: strip`). Cost: textbook
+    diagrams that do show wedges are slightly out of distribution, and the model cannot use
+    stereo depiction at all, which the label never needs.
+  - *Heteroatom labels.* Negatives carry more heteroatom labels (O, OH, N, S), so text
+    density differs by class (`n_heteroatoms`). Taking more heteroaromatic negatives made
+    this larger: mean heteroatoms per molecule, negatives vs positives, were 6.6 vs 5.8 in
+    the v1 dev render and 8.2 vs 5.8 in the first v2 dev render (2026-12-03, before the
+    aromatic fraction was made exact; 76% aromatic negatives). Not controlled: the
+    shortcut-cue baselines (section 9) showed that labels outside rings barely predict the
+    class, and that the difference comes mainly from heteroatoms drawn in rings, so
+    heteroatom matching was not adopted (section 4, step 6). Report results by heteroatom
+    count, and positives with and without ring heteroatoms separately.
+  - *Number of circles.* Even when both classes have aromatic rings, positives often have
+    several benzene rings: in that v2 dev render, circle-style images averaged 1.95 circles
+    (positives) vs 1.18 (negatives). Report results by `n_circles_drawn`.
+  - *Drawing scale.* Molecules are scaled to fit the canvas, so bond length in pixels falls as
+    molecules get larger. Size is matched between classes, so this is not a label cue, but
+    line width and label size scale with it (`bond_length_px`).
+- **Rendering details.** Aromatic circles are drawn smoothly even in comic mode. In circle
+  style, each ring of a fused aromatic system gets its own circle (a common textbook
+  convention, though not the only one). Kekulé style always uses RDKit's chosen Kekulé
+  structure. Pixel output can differ slightly between operating systems (font
+  anti-aliasing), so determinism is guaranteed on one machine and RDKit build, not across
+  platforms.

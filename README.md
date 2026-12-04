@@ -3,8 +3,7 @@
 **Transfer Learning, Robustness, and Interpretability in Data-Constrained Scientific Image
 Classification of Molecular Diagrams**
 
-[![CI](https://github.com/OWNER/aliciadata-vision/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/aliciadata-vision/actions/workflows/ci.yml)
-<!-- TODO(human): replace OWNER in the badge URLs with your GitHub username. -->
+[![CI](https://github.com/akey7/aliciadata-vision/actions/workflows/ci.yml/badge.svg)](https://github.com/akey7/aliciadata-vision/actions/workflows/ci.yml)
 
 > **Status:** early development. The environment, tooling, and CI are in place; the data,
 > model, training, and evaluation code is not written yet. No results are reported here.
@@ -61,8 +60,7 @@ workflow for the textbook photographs.
 ## Methods and results
 
 Methods and results will be published in a blog article:
-**Methods and Results** — link to be added.
-<!-- TODO(human): add blog URL -->
+[**Methods and Results**](https://akey7.github.io/posts/aliciadata-vision).
 
 ## License
 

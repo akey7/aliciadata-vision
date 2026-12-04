@@ -99,8 +99,19 @@ The project uses the **3-star** entries, which ChEBI curators have checked by ha
 - **Where it goes:** `data/raw/chebi/chebi_lite_3_stars.sdf.gz`, the path set in
   `configs/data/*.yaml` (`source.path`, relative to `data/`).
 - **License and citation:**
-  <!-- TODO(human): confirm ChEBI's license (the FTP folder has a LICENSE file; believed to be CC BY 4.0) and add the citation ChEBI requests. -->
-  _to be confirmed_
+  ChEBI states that its data are available under the Creative Commons Attribution 4.0
+  license (CC BY 4.0) and are also governed by EMBL-EBI's terms of use
+  (<https://www.ebi.ac.uk/chebi/about>, checked 2026-12-04). Under "To cite ChEBI", the
+  page asks for:
+
+  > Malik, A., Arsalan, M., Moreno, C., Mosquera, J., Félix, E., Kizilören, T.,
+  > Muthukrishnan, V., Zdrazil, B., Leach, A. R., and O'Boyle, N. M. (2025). ChEBI:
+  > re-engineered for a sustainable future. *Nucleic Acids Research*.
+  > doi:[10.1093/nar/gkaf1271](https://doi.org/10.1093/nar/gkaf1271)
+
+  The issue is listed elsewhere as volume 54(D1), D1768–D1778 (January 2026); ChEBI's own
+  page gives no volume or pages.
+  
 - **Versioning:** ChEBI publishes a new release every month, and the file in `SDF/` is
   replaced each time. Older releases are kept under
   <https://ftp.ebi.ac.uk/pub/databases/chebi/archive/>. ChEBI publishes no checksums, so the
@@ -126,14 +137,44 @@ The project uses the **3-star** entries, which ChEBI curators have checked by ha
 
 | Config | Molecules per class | Renders per molecule | Use |
 |---|---|---|---|
-| `configs/data/default.yaml` (`chebi_v1`) | `max`: every matched pair available (about 8,000 expected) | 2 | Experiments |
-| `configs/data/dev.yaml` (`chebi_v1_dev`) | 500 | 1 | Writing and debugging code; not for results |
+| `configs/data/default.yaml` (`chebi_v2`) | 2,800 (matching allows 6,353; fewer leave room for 65% aromatic negatives) | 2 (one Kekulé, one circle) | Experiments |
+| `configs/data/dev.yaml` (`chebi_v2_dev`) | 500 | 2 (one Kekulé, one circle) | Writing and debugging code; not for results |
 
-Both use data version 1: molecules with 3–40 heavy atoms made only of C, H, N, O, S, P, F,
-Cl, Br and I, a 70/15/15 scaffold split, and both aromatic depiction styles. All
-settings are listed and validated in `src/aliciadata_vision/data/config.py`.
+Both use data version 2: molecules with 3–40 heavy atoms made only of C, H, N, O, S, P, F,
+Cl, Br and I, 65% of negatives with an aromatic ring, and a 70/15/15 scaffold
+split. Both use render version 2: both aromatic depiction styles, no stereo (wedge or hash)
+bonds, the same fonts, and the same domain randomization. All settings are listed and
+validated in `src/aliciadata_vision/data/config.py`. Version 1 outputs (folders
+`chebi_v1` and `chebi_v1_dev`) are not reused; the new names write to new folders.
 
-### 3.2 Generate the synthetic dataset
+### 3.2 Fonts for rendering
+
+Stage 4 draws atom labels with four font files, placed in `data/raw/fonts/` (the paths in
+`render.fonts`). All are free to use:
+
+| File | Font | Source | License |
+|---|---|---|---|
+| `LiberationSans-Regular.ttf` | Liberation Sans (metric-compatible with Arial) | <https://github.com/liberationfonts/liberation-fonts/releases> (the `liberation-fonts-ttf-*.tar.gz` archive) | SIL Open Font License 1.1 |
+| `LiberationSerif-Regular.ttf` | Liberation Serif | same archive | SIL Open Font License 1.1 |
+| `DejaVuSans.ttf` | DejaVu Sans | <https://github.com/dejavu-fonts/dejavu-fonts/releases> (the `dejavu-fonts-ttf-*.zip` archive, `ttf/` folder) | Bitstream Vera / DejaVu license (free) |
+| `CourierPrime-Regular.ttf` | Courier Prime | <https://github.com/quoteunquoteapps/CourierPrime> (the archive names the regular face `Courier Prime.ttf`; rename it when copying, and skip the Bold and Italic files) | SIL Open Font License 1.1 |
+
+Versions: the latest release of each font archive as of 2026-12-03. The SHA-256 of each
+file (below) pins the exact files used.
+
+Fonts are pinned like the ChEBI file. On the first run, each font's `sha256` is `null`, so
+the run logs and records the actual hash (in `render_summary.json`, under `fonts`). Copy
+each hash into `render.fonts` in both data configs. From then on, a different file is
+refused. To print the hashes yourself (PowerShell):
+
+```powershell
+Get-ChildItem data/raw/fonts/*.ttf | ForEach-Object { "$($_.Name) $((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())" }
+```
+
+The font files are not committed to the repository; anyone reproducing the dataset downloads
+the same files and checks them against the pinned hashes.
+
+### 3.3 Generate the synthetic dataset
 
 Generation runs in stages. Each stage reads a data config and writes under `data/`.
 
@@ -149,7 +190,7 @@ It writes to `data/interim/<config name>/`:
 
 | File | Contents |
 |---|---|
-| `molecules.csv` | One row per kept molecule: ChEBI ID and name, canonical SMILES, InChIKey, label, audit label, `quinone_like`, heavy atoms, ring count, six-membered-ring flag, Murcko scaffold, whether fragments were removed |
+| `molecules.csv` | One row per kept molecule: ChEBI ID and name, canonical SMILES, InChIKey, label, audit label, `quinone_like`, heavy atoms, ring count, six-membered-ring flag, aromatic-ring flag (`has_aromatic_ring`), heteroatom count (`n_heteroatoms`), Murcko scaffold, whether fragments were removed |
 | `excluded.csv` | Every dropped record with its reason (parse or sanitize failure, radical, disallowed element, size, duplicate, ...) |
 | `summary.json` | Counts by label and exclusion reason, aromaticity-audit disagreements, source checksum, RDKit version |
 
@@ -158,7 +199,8 @@ It refuses to replace existing files unless you add `--overwrite`. After the fir
 [SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#3-label-definition).
 
 **Stage 2: sample molecules.** Selects equal numbers of positives and negatives within
-each size and ring-count group, taking hard negatives first (see
+each size and ring-count group, taking negatives with an aromatic ring first, then hard
+negatives (see
 [SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#4-synthetic-data-pipeline-planned), step 6).
 Needs stage 1's output for the same config:
 
@@ -172,10 +214,24 @@ It writes to the same folder:
 | File | Contents |
 |---|---|
 | `sampled.csv` | The selected molecules (stage-1 columns plus `stratum`) |
-| `sampling_strata.csv` | Per group: molecules available in each class, and how many were sampled |
-| `sampling_summary.json` | Molecules per class (and the most matching allows), hard-negative fraction, mean size and ring count per class |
+| `sampling_strata.csv` | Per group: molecules available in each class (and aromatic negatives available), how many were sampled, the most aromatic negatives the group can contribute, and how many it contributed |
+| `sampling_summary.json` | Molecules per class (and the most matching allows), hard- and aromatic-negative fractions with the feasible aromatic range (`aromatic_negative_fraction_min`/`_max`), the capacity report (`capacity_by_molecules_per_class`), and per class the mean size, ring count, aromatic-ring share, and heteroatom count |
 
 Like stage 1, it refuses to replace existing files unless you add `--overwrite`.
+
+**The aromatic-negative fraction.** Both configs set
+`sampling.aromatic_negative_fraction: 0.65` (an exact share, not a minimum); the reasons, and why `default.yaml` uses
+2,800 molecules per class, are in
+[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#4-synthetic-data-pipeline-planned), step 6.
+If you change `molecules_per_class` or the fraction, stage 2 stops with the most the strata
+allow when the fraction cannot be met; `aromatic_negative_fraction_max` in
+`sampling_summary.json` gives the same number for a successful run.
+
+**Heteroatom-matching probes.** `configs/data/probe_heteroatoms_w2.yaml` and
+`probe_heteroatoms_w3.yaml` are not datasets: run only stages 1 and 2 with them and read
+`capacity_by_molecules_per_class` and the per-class `n_heteroatoms` statistics in their
+`sampling_summary.json` (see
+[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#4-synthetic-data-pipeline-planned), step 6).
 
 **Stage 3: split molecules.** Assigns each sampled molecule to train, validation or test
 (scaffold split by default; see
@@ -195,9 +251,32 @@ It writes to `data/processed/<config name>/`:
 
 It refuses to replace existing files unless you add `--overwrite`.
 
-**Later stage (planned):** rendering.
+**Stage 4: render images.** Draws every split molecule as grayscale PNGs with recorded
+rendering parameters and ring positions (see
+[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#4-synthetic-data-pipeline-planned), steps
+8–9, and section 6). Needs stages 2 and 3 for the same config, and the fonts from section
+3.2:
 
-### 3.3 Textbook photographs (case study)
+```bash
+uv run python -m aliciadata_vision.data.render_molecules --config configs/data/dev.yaml
+uv run python -m aliciadata_vision.data.render_molecules --config configs/data/default.yaml
+```
+
+Before drawing, it re-checks every molecule's label and InChIKey connectivity block with the
+installed RDKit and stops if any changed since stages 1–3. Differences only in the InChIKey's
+stereo layer are logged and listed in `render_summary.json`. It writes to `data/processed/<config name>/`:
+
+| File | Contents |
+|---|---|
+| `images/<image_id>.png` | One grayscale image per render, e.g. `CHEBI_15377_r0.png` (no label or split in the name) |
+| `image_metadata.csv` | One row per image: molecule metadata (including `has_aromatic_ring`) and split, image seed, every rendering parameter, measured bond length and line width, stereo bonds drawn, ink fraction, ring and circle counts, and ring regions as JSON |
+| `render_summary.json` | RDKit and Pillow versions, render config and its hash, font hashes, split-manifest hash, style counts per split and class, per-class depiction statistics, and the split-inheritance checks (all 0) |
+| `render_failures.csv` | Molecules that could not be drawn (empty on success; any failure stops the run) |
+
+It refuses to replace existing stage-4 output unless you add `--overwrite`, which deletes the
+old images first. It logs the time per image.
+
+### 3.4 Textbook photographs (case study)
 
 The photographs are used only for evaluation. They are **probably not redistributable**,
 because the textbook content is under copyright, so they are not in this repository and should
@@ -233,18 +312,41 @@ synthetic data; see "Label definition" in
 **Source textbooks.** The photos come from the following books. There is no per-photo source
 information; this is one list for the whole set.
 
-<!-- TODO(human): list the source textbooks (title, author, edition, year). -->
-- _to be added_
+- John McMurry, *Organic Chemistry*, 6th edition (2003).
+- Susan McMurry and John E. McMurry, *Study Guide and Solutions Manual* for *Organic
+  Chemistry*, 6th edition (2003).
+
+Because every photo comes from one textbook and its companion manual, both classes share
+one drawing convention, typeface, and print process. That removes the risk that a source
+book differs by class, but the photo-set results describe one book's style, not printed
+diagrams in general.
 
 **How the photos were captured and labeled.**
 
-<!-- TODO(human): describe the capture device, lighting, cropping, and how labels were assigned and checked. -->
-- Capture: _to be added_
-- Labeling: _to be added_
+- **Capture:** Canon PowerShot S95 digital camera, in sunlight through a window. Shadows
+  differ between photos and some were taken at an angle, **on purpose**: the set tests
+  whether a model trained on clean renders copes with messier real-world photos.
+- **Post-processing (by hand, before the photos go into `data/textbook_photos/`):**
+  converted to grayscale, so coloured text in the figures cannot be learned as a feature,
+  and levels adjusted for consistent contrast. This removes the colour cast of natural
+  light. See [SYSTEM_ARCHITECTURE.md, section 6](SYSTEM_ARCHITECTURE.md#6-shared-preprocessing-planned).
+- **Cropping:** one molecule per image.
+- **Labeling:** by hand, by the project author, using the label definition above. Each
+  photo's label is the class folder it was sorted into. One person labeled the set, and no
+  second, independent labeling was done.
 
 **Assembling a comparable set.** Photograph diagrams from printed chemistry books with a phone
-or camera, crop each to roughly one diagram, sort them into the two class folders using the
-label definition above, and aim for a similar number of images in each class.
+or camera, crop each to roughly one diagram, convert to grayscale and even out the contrast,
+sort them into the two class folders using the label definition above, and aim for a similar
+number of images in each class.
+
+**Reviewing the model's classifications.** After a photo-set evaluation, record your review
+in `reviews/<run id>.csv` at the repository root (create the folder the first time). It has
+one row per photo and the columns `image_id`, `your_label_judgment` (`1`, `0` or `unsure`),
+`error_category` (empty if the model was right; otherwise `caption_text`,
+`unusual_depiction`, `label_ambiguous`, `poor_photo_quality` or `other`) and `notes`. The
+file is yours: code only reads it. Full description: [SYSTEM_ARCHITECTURE.md, section
+10](SYSTEM_ARCHITECTURE.md#10-human-review-of-photo-classifications-planned).
 
 ---
 
@@ -252,6 +354,23 @@ label definition above, and aim for a similar number of images in each class.
 
 Every run is defined by a YAML config in `configs/`. Runs write their outputs to a run
 directory under `output/`.
+
+### Shortcut-cue baselines (no training needed)
+
+Measures how well drawing properties alone (atom-label count, circles, aromatic rings,
+ink, scale) predict the label, fitted on train and scored on validation (see
+[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#9-evaluation-planned)). Needs stage 4's
+`image_metadata.csv` for the same data config. Heteroatom counts inside and outside rings
+are derived from its `smiles` column at run time, so nothing needs re-rendering:
+
+```bash
+uv run python -m aliciadata_vision.evaluation.cue_baselines --config configs/data/default.yaml
+```
+
+It writes `output/cue_baselines/<config name>/cue_baselines.csv` (one row per subset and
+baseline) and `cue_baselines.json` (the pre-declared primary result, all results, and
+provenance). It refuses to replace earlier results unless you add `--overwrite`;
+`--n-bootstrap` sets the bootstrap replicates (default 1000).
 
 ```bash
 # Placeholders: commands and config paths will be confirmed when the code exists.

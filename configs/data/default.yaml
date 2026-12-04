@@ -1,10 +1,10 @@
-# Full synthetic dataset, data version 1.
-# Decisions: ChEBI 3-star source only, as many molecules per class as matching allows
-# (about 8k expected), heavy-atom cap 40.
+# Full synthetic dataset, data version 2 (adds the aromatic-negative minimum).
+# Decisions: ChEBI 3-star source only, 2,800 molecules per class (matching allows 6,353,
+# but only about 2,800 leave room for 65% aromatic negatives), heavy-atom cap 40.
 # See docs/SYSTEM_ARCHITECTURE.md (sections 3 and 4) for the label definition and pipeline.
 
-name: chebi_v1
-data_version: "1"
+name: chebi_v2
+data_version: "2"
 seed: 20261203
 
 source:
@@ -32,12 +32,19 @@ labeling:
   audit_aromaticity_model: simple
 
 sampling:
-  # "max" = the largest balanced, matched count ChEBI allows (reported in sampling_summary.json).
-  molecules_per_class: max
+  # Data version 2 (decided 2026-12-03): 2,800 rather than "max" (6,353), so that 65% of
+  # negatives can have an aromatic ring. Estimated from the strata table: about 0.665 is
+  # the most 2,800 allows, about 0.63 for 3,000, and about 0.32 for 6,353.
+  molecules_per_class: 2800
   heavy_atom_bin_width: 5
   match_ring_count: true
   ring_count_cap: 4
   min_hard_negative_fraction: 0.3
+  # Data version 2: exact share of negatives with an aromatic ring (pyridine, thiophene,
+  # ...), so "has an aromatic ring" cannot separate the classes. null = version-1 sampling.
+  # 0.65 (decided 2026-12-03) makes "has an aromatic ring -> positive" and "has a
+  # heteroaromatic ring -> negative" about equally weak (balanced accuracy ~0.67 each).
+  aromatic_negative_fraction: 0.65
 
 split:
   strategy: scaffold
@@ -48,6 +55,52 @@ split:
   test_fraction: 0.15
 
 render:
+  # Rendering version: bump when rendering changes (independent of data_version).
+  version: "2"
   image_size: 256
+  # Two renders per molecule with balanced assignment = one Kekule and one circle image each.
   renders_per_molecule: 2
   aromatic_styles: [kekule, circle]
+  style_assignment: balanced
+  # Black atom labels: colored labels would become lighter grays after grayscale conversion,
+  # a cue black-ink textbook photos do not have.
+  atom_palette: bw
+  # Render version 2: no wedge/hash bonds. In data version 1, negatives (sugars, steroids)
+  # had far more stereo bonds than positives, a cue unrelated to benzene.
+  stereo: strip
+  # Font files under data/raw/fonts/ (see docs/INSTALLATION_AND_EXECUTION.md, section 3.2).
+  # Pinned SHA-256 (recorded 2026-12-03); a different file is refused.
+  fonts:
+    - {path: raw/fonts/LiberationSans-Regular.ttf, sha256: 76d04c18ea243f426b7de1f3ad208e927008f961dc5945e5aad352d0dfde8ee8}
+    - {path: raw/fonts/LiberationSerif-Regular.ttf, sha256: 058ea80864aef09a23f45cbec2bb5400bc3dfbdea01c3f10538a21fcb497fb74}
+    - {path: raw/fonts/DejaVuSans.ttf, sha256: 7da195a74c55bef988d0d48f9508bd5d849425c1770dba5d7bfc6ce9ed848954}
+    - {path: raw/fonts/CourierPrime-Regular.ttf, sha256: 6cc9525b1334047445cba53f323e810331acfdf59f18f4008397d13137737b91}
+  # Thinnest bond line in pixels, and RDKit's font-size clamp in pixels.
+  min_line_width_px: 1.0
+  font_px_limits: [4, 64]
+  # Used when a randomization family is off (close to the ACS Document 1996 style).
+  defaults:
+    rotation_deg: 0.0
+    mirror: false
+    depictor: rdkit
+    line_width_fraction: 0.042
+    bond_offset_fraction: 0.18
+    font_index: 0
+    font_size_fraction: 0.6
+    explicit_methyl: false
+    explicit_carbons: false
+    comic: false
+    padding: 0.05
+    circle_radius_fraction: 0.62
+  # Domain randomization; each family can be switched off for ablations.
+  # Ranges are justified from drawing standards, not from photo-set performance
+  # (docs/SYSTEM_ARCHITECTURE.md, section 6).
+  randomization:
+    layout: {enabled: true, rotation_deg: [0.0, 360.0], mirror_probability: 0.5, depictors: [rdkit]}
+    lines: {enabled: true, width_fraction: [0.03, 0.08]}
+    bond_spacing: {enabled: true, offset_fraction: [0.12, 0.25]}
+    font: {enabled: true, size_fraction: [0.5, 0.8]}
+    atom_labels: {enabled: true, explicit_methyl_probability: 0.2, explicit_carbon_probability: 0.1}
+    comic: {enabled: true, probability: 0.1}
+    canvas: {enabled: true, padding: [0.03, 0.20]}
+    circle: {enabled: true, radius_fraction: [0.55, 0.70]}
