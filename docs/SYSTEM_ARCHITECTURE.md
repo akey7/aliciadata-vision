@@ -631,7 +631,25 @@ belong to training-time degradation, not to rendering.
     - `models/<baseline>.pkl` (the fitted model with its spec and preprocessing settings);
     - `summary.json` (the selections, resolved configs, metadata hash, seed, git commit, and
       environment).
-- **Pretrained backbones** from `torchvision.models` (e.g. ResNet-18/50, EfficientNet,
+
+  **First fit (`baselines_chebi_v2`, 2026-12-04): validation scores of the selected
+  settings.** These are selection scores, which are slightly optimistic because each
+  baseline's best grid point was picked on these same images. Final numbers come from the
+  test-set and photo evaluation.
+
+  | Baseline | Selected | Val balanced accuracy | Val ROC-AUC |
+  |---|---|---|---|
+  | dummy, majority class | — | 0.500 | 0.500 |
+  | dummy, stratified | — | 0.507 | 0.507 |
+  | logistic regression, pixels | C = 0.001 | 0.544 | 0.549 |
+  | logistic regression, HOG | C = 0.01 | 0.566 | 0.577 |
+  | gradient boosting, HOG | learning rate 0.05, 31 leaves | 0.591 | 0.626 |
+
+  All four are close to chance, as expected for features that depend on position and
+  orientation. Every one picked one of the most regularized settings in its grid. The HOG
+  models' 0.57–0.59 is about what the atom-label count alone scored in the cue baselines
+  (0.577, section 9). So they may be picking up label text rather than the ring. This is an
+  unconfirmed hypothesis. from `torchvision.models` (e.g. ResNet-18/50, EfficientNet,
   ConvNeXt-Tiny), each under four regimes: frozen feature extractor + linear head, partial
   fine-tuning, full fine-tuning, and random initialization.
 
