@@ -649,9 +649,12 @@ belong to training-time degradation, not to rendering.
   orientation. Every one picked one of the most regularized settings in its grid. The HOG
   models' 0.57–0.59 is about what the atom-label count alone scored in the cue baselines
   (0.577, section 9). So they may be picking up label text rather than the ring. This is an
-  unconfirmed hypothesis. from `torchvision.models` (e.g. ResNet-18/50, EfficientNet,
-  ConvNeXt-Tiny), each under four regimes: frozen feature extractor + linear head, partial
-  fine-tuning, full fine-tuning, and random initialization.
+  unconfirmed hypothesis. The test-split and photo results are in section 9 ("Baseline
+  evaluation results").
+
+- **Transfer learning:** ImageNet-pretrained backbones from `torchvision.models` (e.g.
+  ResNet-18/50, EfficientNet, ConvNeXt-Tiny), each under four regimes: frozen feature
+  extractor + linear head, partial fine-tuning, full fine-tuning, and random initialization.
 
 ---
 
@@ -852,6 +855,60 @@ Outputs (`output/evaluation/<experiment name>/`):
 
 The scoring is split from the metrics: `evaluate_scores` takes per-image probabilities, so
 the CNNs (stage D) reuse the same tables by supplying their own probabilities.
+
+### Baseline evaluation results (`baselines_chebi_v2`, 2026-12-04)
+
+The baselines selected in section 7 were scored once. There were 1,680 test images
+(840 molecules, 840 per class) and 396 photos (198 per class). Threshold 0.5, 2,000 bootstrap
+resamples, 95% CIs. The numbers come from the human's run
+(`output/evaluation/baselines_chebi_v2/`).
+
+| Baseline | Val BA | Test BA (CI) | Test ROC-AUC | Photo BA (CI) | Photo ROC-AUC (CI) | Gap (CI) |
+|---|---|---|---|---|---|---|
+| dummy, majority class | 0.500 | 0.500 | 0.500 | 0.500 | 0.500 | 0.000 |
+| dummy, stratified | 0.507 | 0.455 (0.431–0.477) | 0.455 | 0.513 (0.462–0.560) | 0.513 | −0.058 (−0.112 to −0.001) |
+| logistic regression, pixels | 0.544 | 0.539 (0.515–0.564) | 0.549 | 0.515 (0.505–0.529) | 0.537 (0.509–0.565) | 0.024 (−0.004 to 0.050) |
+| logistic regression, HOG | 0.566 | 0.570 (0.546–0.594) | 0.599 | 0.508 (0.495–0.521) | 0.515 (0.458–0.571) | 0.063 (0.034–0.091) |
+| gradient boosting, HOG | 0.591 | 0.588 (0.564–0.613) | 0.627 | 0.556 (0.509–0.597) | 0.560 (0.503–0.614) | 0.032 (−0.018 to 0.084) |
+
+BA = balanced accuracy. Gap = test BA − photo BA.
+
+What the results show:
+
+- **Selection did not overfit validation.** Test scores are within 0.01 of the validation
+  scores. On the test split, both HOG models beat the majority-class dummy (Holm-adjusted
+  p < 0.001 by both tests). Logistic regression on pixels does by paired bootstrap
+  (adjusted p = 0.005) but not by McNemar (adjusted p = 0.087). The two HOG models cannot
+  be told apart (adjusted p = 0.22 by paired bootstrap, 0.24 by McNemar).
+- **On the photos, no baseline is shown to beat chance after correction.** Gradient
+  boosting on HOG has the only CIs that exclude 0.5, and only just. Against the
+  majority-class dummy, its Holm-adjusted p-values are 0.21 (paired bootstrap) and 0.46
+  (McNemar). It is suggestive at most.
+- **Two models put almost every photo in one class.**
+  - Logistic regression on pixels predicts "no benzene ring" for 390 of 396 photos (6 true
+    positives, 0 false positives).
+  - Logistic regression on HOG predicts "benzene ring" for 389 (196 true positives, 193
+    false positives).
+
+  The domain shift moves nearly all photos to one side of the decision boundary. This
+  probably comes from overall grey level for pixels, and from edges caused by texture and
+  lighting for HOG. These are hypotheses, not tested. Their photo ROC-AUCs (0.537, 0.515)
+  show that the photos are barely ranked either. The threshold stays fixed at 0.5 (it may
+  not be tuned on photos), so ROC-AUC is reported beside balanced accuracy as the
+  threshold-free measure. The same collapse is a failure mode to check for in the CNNs.
+- **The small gaps reflect a floor effect, not good transfer.** A model near chance on
+  synthetic data has little to lose on photos. Only logistic regression on HOG has a gap
+  whose CI excludes 0. The gap becomes informative for models well above chance on
+  synthetic data.
+- **The stratified dummy is not a usable chance reference.**
+  - The bootstrap CIs resample molecules or photos but hold each model's predictions
+    fixed. They do not include the dummy's own randomness, so one random draw can fall
+    outside 0.5. Its test score (0.455) and its "significant" difference from the
+    majority-class dummy (McNemar, adjusted p = 0.04) come from one draw.
+  - Even so, 0.455 is about 3.7 standard errors below 0.5, which is unusual for one draw.
+    Its test confusion counts are exactly symmetric (458 false positives, 458 false
+    negatives). This has not been explained yet.
+  - The majority-class dummy (exactly 0.5) is the chance reference.
 
 ### General
 
