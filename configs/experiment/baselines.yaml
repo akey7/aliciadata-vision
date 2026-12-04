@@ -16,10 +16,9 @@ baselines:
   - name: dummy_most_frequent
     model: dummy
     grid: {strategy: [most_frequent]}
-
-  - name: dummy_stratified
-    model: dummy
-    grid: {strategy: [stratified]}
+  # A stratified (random-guess) dummy was dropped on 2026-12-04: one fixed random draw is a
+  # poor chance reference. The spread of random guessing is reported analytically instead
+  # (docs/SYSTEM_ARCHITECTURE.md, section 9).
 
   # 32 x 32 box-averaged pixels (1,024 features).
   - name: logreg_pixels

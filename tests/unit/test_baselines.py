@@ -75,7 +75,6 @@ def test_repository_experiment_config() -> None:
     names = [spec.name for spec in config.baselines]
     assert names == [
         "dummy_most_frequent",
-        "dummy_stratified",
         "logreg_pixels",
         "logreg_hog",
         "hgb_hog",

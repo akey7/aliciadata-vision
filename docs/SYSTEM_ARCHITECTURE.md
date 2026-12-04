@@ -586,7 +586,9 @@ belong to training-time degradation, not to rendering.
 ## 7. Models (planned)
 
 - **Baselines (decided 2026-12-04):**
-  1. a dummy classifier (majority class and stratified);
+  1. a dummy classifier that always predicts the majority class (a stratified,
+     random-guess dummy was dropped on 2026-12-04; see section 9, "Baseline evaluation
+     results");
   2. logistic regression on downsampled pixels;
   3. logistic regression on HOG features (scikit-image);
   4. scikit-learn's `HistGradientBoostingClassifier` on HOG features;
@@ -612,8 +614,8 @@ belong to training-time degradation, not to rendering.
     these baselines are expected to do poorly, which shows how much the task needs a model
     that is invariant to rotation and position.
   - **Models:**
-    - the dummy classifier, in two forms (always the majority class; random in proportion
-      to the classes);
+    - the dummy classifier, always predicting the majority class (the code also supports
+      the `stratified` strategy, which is no longer in the config);
     - logistic regression on standardized features, L2 penalty;
     - `HistGradientBoostingClassifier` with early stopping off, since early stopping would
       take its own validation set out of the training data.
@@ -624,7 +626,8 @@ belong to training-time degradation, not to rendering.
     refitted on train + validation, so validation scores stay honest.
   - **Never read:** the test split and the photos.
   - **Seeds:** logistic regression and boosting (without subsampling) are deterministic
-    given the data. The seed affects only the stratified dummy classifier.
+    given the data. The seed is kept for models that use randomness (it affected only the
+    stratified dummy, since dropped).
   - **Outputs** in `output/baselines/<experiment>/`:
     - `grid_scores.csv`;
     - `val_predictions.csv`;
@@ -640,7 +643,7 @@ belong to training-time degradation, not to rendering.
   | Baseline | Selected | Val balanced accuracy | Val ROC-AUC |
   |---|---|---|---|
   | dummy, majority class | — | 0.500 | 0.500 |
-  | dummy, stratified | — | 0.507 | 0.507 |
+  | dummy, stratified (dropped afterwards) | — | 0.507 | 0.507 |
   | logistic regression, pixels | C = 0.001 | 0.544 | 0.549 |
   | logistic regression, HOG | C = 0.01 | 0.566 | 0.577 |
   | gradient boosting, HOG | learning rate 0.05, 31 leaves | 0.591 | 0.626 |
@@ -866,7 +869,7 @@ resamples, 95% CIs. The numbers come from the human's run
 | Baseline | Val BA | Test BA (CI) | Test ROC-AUC | Photo BA (CI) | Photo ROC-AUC (CI) | Gap (CI) |
 |---|---|---|---|---|---|---|
 | dummy, majority class | 0.500 | 0.500 | 0.500 | 0.500 | 0.500 | 0.000 |
-| dummy, stratified | 0.507 | 0.455 (0.431–0.477) | 0.455 | 0.513 (0.462–0.560) | 0.513 | −0.058 (−0.112 to −0.001) |
+| dummy, stratified (dropped afterwards) | 0.507 | 0.455 (0.431–0.477) | 0.455 | 0.513 (0.462–0.560) | 0.513 | −0.058 (−0.112 to −0.001) |
 | logistic regression, pixels | 0.544 | 0.539 (0.515–0.564) | 0.549 | 0.515 (0.505–0.529) | 0.537 (0.509–0.565) | 0.024 (−0.004 to 0.050) |
 | logistic regression, HOG | 0.566 | 0.570 (0.546–0.594) | 0.599 | 0.508 (0.495–0.521) | 0.515 (0.458–0.571) | 0.063 (0.034–0.091) |
 | gradient boosting, HOG | 0.591 | 0.588 (0.564–0.613) | 0.627 | 0.556 (0.509–0.597) | 0.560 (0.503–0.614) | 0.032 (−0.018 to 0.084) |
@@ -905,10 +908,25 @@ What the results show:
     fixed. They do not include the dummy's own randomness, so one random draw can fall
     outside 0.5. Its test score (0.455) and its "significant" difference from the
     majority-class dummy (McNemar, adjusted p = 0.04) come from one draw.
-  - Even so, 0.455 is about 3.7 standard errors below 0.5, which is unusual for one draw.
-    Its test confusion counts are exactly symmetric (458 false positives, 458 false
-    negatives). This has not been explained yet.
-  - The majority-class dummy (exactly 0.5) is the chance reference.
+  - **Explained (2026-12-04).** scikit-learn's stratified dummy reseeds its random
+    generator from the fixed seed on every `predict_proba` call. The validation and test
+    splits both have 1,680 images, so the dummy made **the same 1,680 guesses on both**,
+    and only the labels differ. The guesses never depend on the image, and no label
+    information can reach them. Those guesses happen to contain exactly 840 "benzene ring"
+    predictions (about a 2% chance). With 840 true positives, that forces equal
+    false-positive and false-negative counts, so the symmetry follows. The score itself is
+    one chance draw: 764 of 1,680 correct, against an expected 840 ± 20.5. That is
+    z ≈ −3.7, two-sided p ≈ 2 × 10⁻⁴, and it was noticed only after looking at many
+    numbers. The validation score (0.507) and the test score (0.455) are the same guesses
+    against different labels, not two independent draws. This is not a bug or leakage.
+  - The majority-class dummy (exactly 0.5) is the chance reference. Random guessing has a
+    known spread: balanced accuracy 0.5 ± 0.012 (one SD) on the 1,680 test images and
+    ± 0.025 on the 396 photos. That band shows the spread better than the stratified
+    dummy's single draw.
+  - **Decision (2026-12-04):** the stratified dummy was removed from
+    `configs/experiment/baselines.yaml`. The tables above are from the run that still
+    included it and are kept as recorded. Its photo evaluation stays in
+    `output/evaluation/photo_evaluations.csv`, as every photo evaluation does.
 
 ### General
 
