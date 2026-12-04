@@ -249,9 +249,9 @@ def train_seed(
         ValueError: If a split lacks a class or the configs do not fit together.
     """
     run_dir = seed_dir(output_dir, config.name, seed)
-    if (run_dir / SUMMARY_FILE).exists() or (run_dir / CHECKPOINT_DIR).exists():
-        if not overwrite:
-            raise FileExistsError(f"{run_dir} already has results; use --overwrite")
+    has_results = (run_dir / SUMMARY_FILE).exists() or (run_dir / CHECKPOINT_DIR).exists()
+    if has_results and not overwrite:
+        raise FileExistsError(f"{run_dir} already has results; use --overwrite")
 
     resolved, network_config, preprocess_config, data_config = _resolved_configs(config)
     digest = config_hash(resolved)

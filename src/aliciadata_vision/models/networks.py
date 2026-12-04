@@ -72,7 +72,7 @@ class SmallCNN(nn.Module):
     def __init__(self, config: SmallCNNConfig) -> None:
         super().__init__()
         layers: list[nn.Module] = []
-        channels = config.in_channels
+        channels: int = config.in_channels
         for width in config.widths:
             layers += [_conv_bn_relu(channels, width), _conv_bn_relu(width, width)]
             layers.append(nn.MaxPool2d(2))

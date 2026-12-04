@@ -112,7 +112,6 @@ from aliciadata_vision.training.fit_baselines import (
     compute_features,
     load_model,
 )
-from aliciadata_vision.training.train import OUTPUT_SUBDIR as RUNS_SUBDIR
 from aliciadata_vision.training.train import (
     BEST_CHECKPOINT,
     CHECKPOINT_DIR,
@@ -121,6 +120,7 @@ from aliciadata_vision.training.train import (
     predict,
     seed_dir,
 )
+from aliciadata_vision.training.train import OUTPUT_SUBDIR as RUNS_SUBDIR
 from aliciadata_vision.utils.device import get_device
 from aliciadata_vision.utils.paths import get_data_dir, get_output_dir
 from aliciadata_vision.utils.provenance import environment_summary, git_commit
@@ -598,9 +598,7 @@ def _baseline_scores(
     config: BaselineExperimentConfig, data: EvaluationData, output_dir: Path
 ) -> tuple[dict[str, FloatArray], dict[str, FloatArray], PreprocessConfig, dict[str, Any]]:
     model_dir = output_dir / BASELINE_SUBDIR / config.name
-    baseline_summary = _check_baseline_run(
-        model_dir, data.data_config.name, data.metadata_sha256
-    )
+    baseline_summary = _check_baseline_run(model_dir, data.data_config.name, data.metadata_sha256)
     test_paths = [data.folder / str(p) for p in data.test["file_path"]]
     photo_paths = [Path(str(p)) for p in data.photos["file_path"]]
     test_proba, photo_proba, preprocess_config = score_baselines(
@@ -779,8 +777,7 @@ def score_cnn_runs(
             raise ValueError(f"{path} belongs to another experiment or seed")
         if checkpoint.get("metadata_sha256") != data.metadata_sha256:
             raise ValueError(
-                f"the image metadata changed since {path} was trained; retrain before "
-                "evaluating"
+                f"the image metadata changed since {path} was trained; retrain before evaluating"
             )
         checkpoints[seed] = checkpoint
     preprocess_dumps = {
