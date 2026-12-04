@@ -1,0 +1,11 @@
+# The small CNN trained from scratch (baseline 5; docs/SYSTEM_ARCHITECTURE.md, section 7).
+# Schema: aliciadata_vision.models.networks.SmallCNNConfig.
+
+kind: small_cnn
+name: small_cnn
+# Must match the preprocessing's channels (configs/preprocess/grayscale.yaml).
+in_channels: 1
+# Four stages of two 3 x 3 conv-BN-ReLU layers and a 2 x 2 max pool:
+# 224 -> 112 -> 56 -> 28 -> 14, then global average pooling and a linear head.
+widths: [32, 64, 128, 256]
+dropout: 0.2

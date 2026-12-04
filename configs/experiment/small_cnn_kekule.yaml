@@ -1,0 +1,34 @@
+# Small CNN from scratch, depiction-style condition "kekule" (docs/SYSTEM_ARCHITECTURE.md,
+# section 8). Declared ablation: Kekule images only.
+# Decided before any CNN was scored on the photos (2026-12-04). Early stopping and the best
+# checkpoint use synthetic validation images of the same style(s); the test split and the
+# photos are never read during training.
+# Schema: aliciadata_vision.training.config.CNNExperimentConfig.
+
+name: small_cnn_kekule
+# One run per seed; results are reported as mean +/- SD over seeds.
+seeds: [0, 1, 2, 3, 4]
+# Paths relative to the project root.
+data_config: configs/data/default.yaml
+preprocess_config: configs/preprocess/grayscale.yaml
+network_config: configs/model/small_cnn.yaml
+train_styles: [kekule]
+selection_metric: balanced_accuracy
+
+training:
+  device: auto
+  batch_size: 64
+  max_epochs: 60
+  early_stopping_patience: 10
+  min_delta: 0.0
+  learning_rate: 0.001
+  weight_decay: 0.0001
+  scheduler: cosine
+  grad_clip_norm: null
+  # float16 autocast on CUDA only; MPS and CPU run in float32.
+  mixed_precision: true
+  num_workers: 4
+  deterministic: false
+
+# No primary comparison: this ablation is exploratory.
+primary_comparison: null

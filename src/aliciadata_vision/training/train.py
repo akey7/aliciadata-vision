@@ -1,0 +1,480 @@
+"""Train a CNN on the synthetic renders, once per seed (stage D).
+
+Plain PyTorch. Each epoch trains on the **train** split and scores the **validation**
+split; the checkpoint with the best validation balanced accuracy is kept (ties go to the
+earlier epoch), and training stops early after ``early_stopping_patience`` epochs without
+improvement. The test split and the photos are never read here: the frozen best
+checkpoints are scored once, later, by :mod:`aliciadata_vision.evaluation.evaluate`.
+
+Training and validation images are restricted to the experiment's ``train_styles``
+(section 8 depiction-style conditions).
+
+Writes ``output/runs/<experiment name>/seed_<seed>/``:
+
+- ``config.resolved.yaml``: the experiment, network, preprocessing, and data configs;
+- ``environment.json``: Python and package versions, device, git commit, seed;
+- ``metrics.csv``: one row per epoch (train loss, validation loss, balanced accuracy,
+  ROC-AUC, learning rate, seconds);
+- ``val_predictions.csv``: the best epoch's validation predictions, per image;
+- ``checkpoints/best.pt`` and ``checkpoints/last.pt``: model, optimizer, scheduler and
+  scaler state, epoch, config hash, metrics, and the settings needed to rebuild the model;
+- ``summary.json``: best epoch and score, epochs run, image counts, data hash.
+
+Usage::
+
+    uv run python -m aliciadata_vision.training.train \\
+        --config configs/experiment/small_cnn_mixed.yaml
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import logging
+import math
+import time
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import numpy.typing as npt
+import pandas as pd
+import torch
+import yaml
+from torch import nn
+from torch.utils.data import DataLoader, Dataset
+
+from aliciadata_vision.data.chebi import file_sha256
+from aliciadata_vision.data.config import DataConfig, load_data_config
+from aliciadata_vision.data.datasets import (
+    METADATA_FILE,
+    SyntheticImageDataset,
+    load_image_metadata,
+)
+from aliciadata_vision.data.preprocess import (
+    PreprocessConfig,
+    Preprocessor,
+    load_preprocess_config,
+)
+from aliciadata_vision.evaluation.metrics import balanced_accuracy, roc_auc
+from aliciadata_vision.models.networks import (
+    NetworkConfig,
+    build_network,
+    count_parameters,
+    load_network_config,
+)
+from aliciadata_vision.training.config import (
+    CNNExperimentConfig,
+    load_cnn_config,
+    resolve_config_path,
+)
+from aliciadata_vision.utils.device import describe_device, get_device
+from aliciadata_vision.utils.paths import get_data_dir, get_output_dir
+from aliciadata_vision.utils.provenance import environment_summary, git_commit
+from aliciadata_vision.utils.seed import make_generator, seed_everything, seed_worker
+
+logger = logging.getLogger(__name__)
+
+OUTPUT_SUBDIR = "runs"
+FIT_SPLIT = "train"
+EVAL_SPLIT = "val"
+CHECKPOINT_DIR = "checkpoints"
+BEST_CHECKPOINT = "best.pt"
+LAST_CHECKPOINT = "last.pt"
+SUMMARY_FILE = "summary.json"
+THRESHOLD = 0.5
+
+FloatArray = npt.NDArray[np.float64]
+IntArray = npt.NDArray[np.int64]
+
+
+def seed_dir(output_dir: Path, experiment: str, seed: int) -> Path:
+    """Run folder of one seed: ``<output>/runs/<experiment>/seed_<seed>``."""
+    return output_dir / OUTPUT_SUBDIR / experiment / f"seed_{seed}"
+
+
+def filter_styles(metadata: pd.DataFrame, styles: Sequence[str] | None) -> pd.DataFrame:
+    """Keep the rows whose ``aromatic_style`` is in ``styles`` (all rows if None).
+
+    Raises:
+        ValueError: If the column is missing or a requested style has no images.
+    """
+    if styles is None:
+        return metadata
+    if "aromatic_style" not in metadata.columns:
+        raise ValueError("train_styles needs the aromatic_style metadata column")
+    present = set(metadata["aromatic_style"].astype(str))
+    missing = sorted(set(styles) - present)
+    if missing:
+        raise ValueError(f"no images with aromatic_style {missing} (present: {sorted(present)})")
+    keep = metadata["aromatic_style"].astype(str).isin(list(styles))
+    return metadata[keep].reset_index(drop=True)
+
+
+def make_loader(
+    dataset: Dataset[tuple[torch.Tensor, int]],
+    *,
+    batch_size: int,
+    shuffle: bool,
+    seed: int,
+    num_workers: int,
+    device: torch.device,
+) -> DataLoader[tuple[torch.Tensor, int]]:
+    """A DataLoader with seeded shuffling and seeded workers."""
+    return DataLoader(
+        dataset,
+        batch_size=batch_size,
+        shuffle=shuffle,
+        num_workers=num_workers,
+        worker_init_fn=seed_worker,
+        generator=make_generator(seed),
+        pin_memory=device.type == "cuda",
+        persistent_workers=num_workers > 0,
+    )
+
+
+def _amp_enabled(mixed_precision: bool, device: torch.device) -> bool:
+    # float16 autocast with gradient scaling is used on CUDA only. MPS autocast support
+    # differs between ops, and CPU float16 is slow, so both stay in float32.
+    return mixed_precision and device.type == "cuda"
+
+
+def train_one_epoch(
+    model: nn.Module,
+    loader: DataLoader[tuple[torch.Tensor, int]],
+    optimizer: torch.optim.Optimizer,
+    scaler: torch.amp.GradScaler,
+    device: torch.device,
+    *,
+    use_amp: bool,
+    grad_clip_norm: float | None,
+) -> float:
+    """One pass over ``loader``; returns the mean training loss per image."""
+    model.train()
+    loss_fn = nn.BCEWithLogitsLoss(reduction="sum")
+    total, count = 0.0, 0
+    for images, labels in loader:
+        images = images.to(device, non_blocking=True)
+        targets = labels.to(device, dtype=torch.float32, non_blocking=True)
+        optimizer.zero_grad(set_to_none=True)
+        with torch.autocast(device_type=device.type, dtype=torch.float16, enabled=use_amp):
+            loss = loss_fn(model(images), targets)
+        scaler.scale(loss / len(targets)).backward()
+        if grad_clip_norm is not None:
+            scaler.unscale_(optimizer)
+            nn.utils.clip_grad_norm_(model.parameters(), grad_clip_norm)
+        scaler.step(optimizer)
+        scaler.update()
+        total += float(loss.detach())
+        count += len(targets)
+    return total / max(count, 1)
+
+
+def predict(
+    model: nn.Module,
+    loader: DataLoader[tuple[torch.Tensor, int]],
+    device: torch.device,
+) -> tuple[IntArray, FloatArray, float]:
+    """Score every image of ``loader`` (in order) in float32, without gradients.
+
+    Returns:
+        Labels ``(N,)``, probabilities of class 1 ``(N,)``, and the mean BCE loss.
+    """
+    model.eval()
+    labels: list[IntArray] = []
+    logits: list[FloatArray] = []
+    with torch.no_grad():
+        for images, batch_labels in loader:
+            out = model(images.to(device, non_blocking=True)).float()
+            logits.append(out.cpu().numpy().astype(np.float64))
+            labels.append(batch_labels.numpy().astype(np.int64))
+    if not logits:
+        return np.zeros(0, np.int64), np.zeros(0, np.float64), float("nan")
+    z = np.concatenate(logits)
+    y = np.concatenate(labels)
+    proba = 0.5 * (1.0 + np.tanh(0.5 * z))  # sigmoid without overflow for large |z|
+    # Numerically stable BCE from logits: max(z, 0) - z * y + log(1 + exp(-|z|)).
+    loss = float(np.mean(np.maximum(z, 0.0) - z * y + np.log1p(np.exp(-np.abs(z)))))
+    return y, proba, loss
+
+
+def load_checkpoint(path: Path, device: torch.device | str = "cpu") -> dict[str, Any]:
+    """Load a checkpoint written by :func:`train_seed` (tensors and plain data only)."""
+    payload: dict[str, Any] = torch.load(path, map_location=device, weights_only=True)
+    return payload
+
+
+def config_hash(resolved: dict[str, Any]) -> str:
+    """SHA-256 of the resolved configs (JSON with sorted keys)."""
+    return hashlib.sha256(json.dumps(resolved, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def _resolved_configs(
+    config: CNNExperimentConfig,
+) -> tuple[dict[str, Any], NetworkConfig, PreprocessConfig, DataConfig]:
+    data_config = load_data_config(resolve_config_path(config.data_config))
+    preprocess_config = load_preprocess_config(resolve_config_path(config.preprocess_config))
+    network_config = load_network_config(resolve_config_path(config.network_config))
+    if network_config.in_channels != preprocess_config.channels:
+        raise ValueError(
+            f"the network expects {network_config.in_channels} channel(s) but the "
+            f"preprocessing produces {preprocess_config.channels}"
+        )
+    resolved = {
+        "experiment": config.model_dump(mode="json"),
+        "network": network_config.model_dump(mode="json"),
+        "preprocess": preprocess_config.model_dump(mode="json"),
+        "data": data_config.model_dump(mode="json"),
+    }
+    return resolved, network_config, preprocess_config, data_config
+
+
+def train_seed(
+    config: CNNExperimentConfig,
+    seed: int,
+    *,
+    data_dir: Path,
+    output_dir: Path,
+    overwrite: bool = False,
+) -> dict[str, Any]:
+    """Train one seed of ``config`` and write its run folder.
+
+    Returns:
+        The run summary (also written to ``summary.json``).
+
+    Raises:
+        FileExistsError: If the run folder has results and ``overwrite`` is False.
+        ValueError: If a split lacks a class or the configs do not fit together.
+    """
+    run_dir = seed_dir(output_dir, config.name, seed)
+    if (run_dir / SUMMARY_FILE).exists() or (run_dir / CHECKPOINT_DIR).exists():
+        if not overwrite:
+            raise FileExistsError(f"{run_dir} already has results; use --overwrite")
+
+    resolved, network_config, preprocess_config, data_config = _resolved_configs(config)
+    digest = config_hash(resolved)
+    training = config.training
+    seed_everything(seed, deterministic=training.deterministic)
+    device = get_device(training.device)
+
+    folder = data_dir / "processed" / data_config.name
+    metadata_sha256 = file_sha256(folder / METADATA_FILE)
+    metadata = filter_styles(load_image_metadata(folder), config.train_styles)
+    preprocessor = Preprocessor(preprocess_config)
+    train_set = SyntheticImageDataset(folder, FIT_SPLIT, preprocessor, metadata=metadata)
+    val_set = SyntheticImageDataset(folder, EVAL_SPLIT, preprocessor, metadata=metadata)
+    for split, dataset in ((FIT_SPLIT, train_set), (EVAL_SPLIT, val_set)):
+        if len(set(dataset.labels)) < 2:
+            raise ValueError(f"the {split} split lacks a class")
+    loader_args: dict[str, Any] = {
+        "batch_size": training.batch_size,
+        "seed": seed,
+        "num_workers": training.num_workers,
+        "device": device,
+    }
+    train_loader = make_loader(train_set, shuffle=True, **loader_args)
+    val_loader = make_loader(val_set, shuffle=False, **loader_args)
+
+    model = build_network(network_config).to(device)
+    optimizer = torch.optim.AdamW(
+        model.parameters(), lr=training.learning_rate, weight_decay=training.weight_decay
+    )
+    scheduler: torch.optim.lr_scheduler.LRScheduler | None = None
+    if training.scheduler == "cosine":
+        scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, training.max_epochs)
+    use_amp = _amp_enabled(training.mixed_precision, device)
+    scaler = torch.amp.GradScaler(device.type, enabled=use_amp)
+    logger.info(
+        "%s seed %d: %d train / %d val images, %d parameters, device %s, AMP %s",
+        config.name,
+        seed,
+        len(train_set),
+        len(val_set),
+        count_parameters(model),
+        device,
+        use_amp,
+    )
+
+    run_dir.mkdir(parents=True, exist_ok=True)
+    (run_dir / CHECKPOINT_DIR).mkdir(exist_ok=True)
+    (run_dir / "config.resolved.yaml").write_text(
+        yaml.safe_dump(resolved, sort_keys=False), encoding="utf-8"
+    )
+    commit = git_commit()
+    environment = {
+        **environment_summary(),
+        "device": describe_device(device),
+        "git_commit": commit,
+        "seed": seed,
+    }
+    (run_dir / "environment.json").write_text(
+        json.dumps(environment, indent=2) + "\n", encoding="utf-8"
+    )
+
+    history: list[dict[str, Any]] = []
+    best_score, best_epoch = -math.inf, 0
+    best_proba: FloatArray | None = None
+    stale = 0
+    started = time.perf_counter()
+    for epoch in range(1, training.max_epochs + 1):
+        epoch_start = time.perf_counter()
+        learning_rate = float(optimizer.param_groups[0]["lr"])
+        train_loss = train_one_epoch(
+            model,
+            train_loader,
+            optimizer,
+            scaler,
+            device,
+            use_amp=use_amp,
+            grad_clip_norm=training.grad_clip_norm,
+        )
+        if scheduler is not None:
+            scheduler.step()
+        y_val, proba, val_loss = predict(model, val_loader, device)
+        pred = (proba >= THRESHOLD).astype(np.int64)
+        score = balanced_accuracy(y_val, pred)
+        row = {
+            "epoch": epoch,
+            "train_loss": train_loss,
+            "val_loss": val_loss,
+            "val_balanced_accuracy": score,
+            "val_roc_auc": roc_auc(y_val, proba),
+            "learning_rate": learning_rate,
+            "seconds": round(time.perf_counter() - epoch_start, 2),
+        }
+        history.append(row)
+        pd.DataFrame(history).to_csv(run_dir / "metrics.csv", index=False)
+        improved = score > best_score + training.min_delta
+        checkpoint = {
+            "experiment": config.name,
+            "seed": seed,
+            "epoch": epoch,
+            "config_hash": digest,
+            "metrics": row,
+            "network_config": network_config.model_dump(mode="json"),
+            "preprocess_config": preprocess_config.model_dump(mode="json"),
+            "train_styles": list(config.train_styles) if config.train_styles else None,
+            "metadata_sha256": metadata_sha256,
+            "model_state": model.state_dict(),
+            "optimizer_state": optimizer.state_dict(),
+            "scheduler_state": scheduler.state_dict() if scheduler is not None else None,
+            "scaler_state": scaler.state_dict(),
+        }
+        torch.save(checkpoint, run_dir / CHECKPOINT_DIR / LAST_CHECKPOINT)
+        if improved:
+            best_score, best_epoch, best_proba, stale = score, epoch, proba, 0
+            torch.save(checkpoint, run_dir / CHECKPOINT_DIR / BEST_CHECKPOINT)
+        else:
+            stale += 1
+        logger.info(
+            "  epoch %d: train loss %.4f, val loss %.4f, val BA %.4f, ROC-AUC %.4f%s",
+            epoch,
+            train_loss,
+            val_loss,
+            score,
+            row["val_roc_auc"],
+            " (best)" if improved else "",
+        )
+        if stale >= training.early_stopping_patience:
+            logger.info("  early stop: no improvement for %d epochs", stale)
+            break
+
+    if best_proba is None:  # epoch 1 always improves on -inf unless the score is NaN
+        raise RuntimeError("no epoch produced a valid validation score")
+    val_frame = val_set.metadata
+    pd.DataFrame(
+        {
+            "image_id": val_frame["image_id"],
+            "source_id": val_frame["source_id"],
+            "label": val_set.labels,
+            "probability": best_proba,
+            "predicted": (best_proba >= THRESHOLD).astype(np.int64),
+        }
+    ).to_csv(run_dir / "val_predictions.csv", index=False)
+    summary: dict[str, Any] = {
+        "experiment": config.name,
+        "seed": seed,
+        "dataset": data_config.name,
+        "data_version": data_config.data_version,
+        "metadata_sha256": metadata_sha256,
+        "train_styles": list(config.train_styles) if config.train_styles else None,
+        "fit_split": FIT_SPLIT,
+        "selection_split": EVAL_SPLIT,
+        "selection_metric": config.selection_metric,
+        "test_split_used": False,
+        "photos_used": False,
+        "images": {FIT_SPLIT: len(train_set), EVAL_SPLIT: len(val_set)},
+        "molecules": {
+            FIT_SPLIT: int(train_set.metadata["source_id"].nunique()),
+            EVAL_SPLIT: int(val_set.metadata["source_id"].nunique()),
+        },
+        "parameters": count_parameters(model),
+        "best_epoch": best_epoch,
+        "best_val_balanced_accuracy": best_score,
+        "epochs_run": len(history),
+        "stopped_early": len(history) < training.max_epochs,
+        "train_seconds": round(time.perf_counter() - started, 1),
+        "config_hash": digest,
+        "git_commit": commit,
+    }
+    (run_dir / SUMMARY_FILE).write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    logger.info(
+        "%s seed %d: best epoch %d, val balanced accuracy %.4f",
+        config.name,
+        seed,
+        best_epoch,
+        best_score,
+    )
+    return summary
+
+
+def run(
+    config: CNNExperimentConfig,
+    *,
+    data_dir: Path,
+    output_dir: Path,
+    seeds: Sequence[int] | None = None,
+    overwrite: bool = False,
+) -> list[dict[str, Any]]:
+    """Train every seed of ``config`` (or only ``seeds``); returns the run summaries.
+
+    Raises:
+        ValueError: If a requested seed is not in the config.
+    """
+    chosen = list(config.seeds) if seeds is None else list(seeds)
+    unknown = sorted(set(chosen) - set(config.seeds))
+    if unknown:
+        raise ValueError(f"seeds {unknown} are not in the config's seeds {list(config.seeds)}")
+    return [
+        train_seed(config, seed, data_dir=data_dir, output_dir=output_dir, overwrite=overwrite)
+        for seed in chosen
+    ]
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Command-line entry point."""
+    parser = argparse.ArgumentParser(description="Train a CNN experiment (stage D).")
+    parser.add_argument("--config", required=True, type=Path, help="CNN experiment config.")
+    parser.add_argument(
+        "--seed",
+        type=int,
+        action="append",
+        help="Train only this seed (repeatable); default: every seed in the config.",
+    )
+    parser.add_argument("--overwrite", action="store_true", help="Replace existing runs.")
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    run(
+        load_cnn_config(args.config),
+        data_dir=get_data_dir(),
+        output_dir=get_output_dir(),
+        seeds=args.seed,
+        overwrite=args.overwrite,
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

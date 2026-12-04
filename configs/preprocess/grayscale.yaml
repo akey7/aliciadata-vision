@@ -1,0 +1,14 @@
+# Preprocessing for networks trained from scratch on grayscale input (the small CNN).
+# Identical to default.yaml except for the last two settings: one channel, values in [0, 1]
+# (0 = black ink, 1 = white paper), no ImageNet normalization.
+# Schema: aliciadata_vision.data.preprocess.PreprocessConfig.
+
+# 224 px, like the pretrained backbones, so the CNNs see the same resolution.
+image_size: 224
+contrast: none
+autocontrast_cutoff: 0.0
+binarize_threshold: null
+resample: bicubic
+pad_value: 255
+channels: 1
+normalize: none

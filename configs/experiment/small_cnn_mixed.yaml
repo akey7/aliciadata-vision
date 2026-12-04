@@ -1,0 +1,39 @@
+# Small CNN from scratch, depiction-style condition "mixed" (docs/SYSTEM_ARCHITECTURE.md,
+# section 8). PRIMARY condition (pre-declared 2026-12-03): both images of every molecule.
+# Decided before any CNN was scored on the photos (2026-12-04). Early stopping and the best
+# checkpoint use synthetic validation images of the same style(s); the test split and the
+# photos are never read during training.
+# Schema: aliciadata_vision.training.config.CNNExperimentConfig.
+
+name: small_cnn_mixed
+# One run per seed; results are reported as mean +/- SD over seeds.
+seeds: [0, 1, 2, 3, 4]
+# Paths relative to the project root.
+data_config: configs/data/default.yaml
+preprocess_config: configs/preprocess/grayscale.yaml
+network_config: configs/model/small_cnn.yaml
+train_styles: [kekule, circle]
+selection_metric: balanced_accuracy
+
+training:
+  device: auto
+  batch_size: 64
+  max_epochs: 60
+  early_stopping_patience: 10
+  min_delta: 0.0
+  learning_rate: 0.001
+  weight_decay: 0.0001
+  scheduler: cosine
+  grad_clip_norm: null
+  # float16 autocast on CUDA only; MPS and CPU run in float32.
+  mixed_precision: true
+  num_workers: 4
+  deterministic: false
+
+# Pre-declared primary comparison: seed-averaged photo balanced accuracy of this experiment
+# vs the classical baseline with the best validation score (gradient boosting on HOG).
+# Evaluated with --baselines configs/experiment/baselines.yaml.
+primary_comparison:
+  baseline: hgb_hog
+  dataset: photos
+  metric: balanced_accuracy
