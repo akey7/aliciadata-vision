@@ -11,11 +11,13 @@ import pytest
 from aliciadata_vision.data.config import DataConfig
 from aliciadata_vision.evaluation.cue_baselines import (
     CUE_FEATURES,
+    DERIVED_FEATURES,
     FEATURE_SETS,
     LEAKY_COLUMNS,
     LEAKY_PAIRS,
     RESULT_COLUMNS,
     Threshold,
+    add_heteroatom_split,
     balanced_accuracy,
     bootstrap_ci,
     check_feature_sets,
@@ -184,6 +186,49 @@ def test_every_feature_set_is_evaluated() -> None:
         for model in ("logistic_regression", "gradient_boosting")
     }
     assert models == expected
+
+
+def _smiles_frame() -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "source_id": ["A", "A", "B", "C"],
+            "smiles": ["c1ccncc1", "c1ccncc1", "CC(=O)Oc1ccccc1C(=O)O", "O=C1CCCN1"],
+            "n_heteroatoms": [1, 1, 4, 2],
+        }
+    )
+
+
+def test_add_heteroatom_split_from_smiles() -> None:
+    frame = _smiles_frame()
+    out = add_heteroatom_split(frame)
+    assert out["n_ring_heteroatoms"].tolist() == [1, 1, 0, 1]
+    assert out["n_nonring_heteroatoms"].tolist() == [0, 0, 4, 1]
+    assert "n_ring_heteroatoms" not in frame.columns  # input not modified
+
+
+def test_add_heteroatom_split_keeps_existing_columns() -> None:
+    frame = _smiles_frame().assign(n_ring_heteroatoms=9, n_nonring_heteroatoms=9)
+    assert add_heteroatom_split(frame) is frame
+
+
+def test_add_heteroatom_split_checks_total() -> None:
+    frame = _smiles_frame()
+    frame.loc[frame["source_id"] == "B", "n_heteroatoms"] = 3
+    with pytest.raises(ValueError, match=r"1 molecules.*'B'"):
+        add_heteroatom_split(frame)
+
+
+def test_add_heteroatom_split_rejects_bad_input() -> None:
+    frame = _smiles_frame()
+    frame.loc[0, "smiles"] = "C1CC"  # unclosed ring
+    with pytest.raises(ValueError, match="cannot parse"):
+        add_heteroatom_split(frame)
+    with pytest.raises(ValueError, match="smiles"):
+        add_heteroatom_split(_smiles_frame().drop(columns=["smiles"]))
+
+
+def test_derived_features_are_cues() -> None:
+    assert set(DERIVED_FEATURES) <= set(CUE_FEATURES)
 
 
 def test_evaluate_cues_requires_columns() -> None:

@@ -1,3 +1,6 @@
+# NOT ADOPTED (2026-12-04): heteroatom matching was evaluated and not adopted; the data stay
+# at version 2 (docs/SYSTEM_ARCHITECTURE.md, section 4, step 6). Kept for reference.
+#
 # Capacity probe for heteroatom matching (data version 3 decision, step A). Not a dataset:
 # run stages 1 and 2 only, then read capacity_by_molecules_per_class and the per-class
 # n_heteroatoms statistics in data/interim/chebi_v3_probe_het2/sampling_summary.json.

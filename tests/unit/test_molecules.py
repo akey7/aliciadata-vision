@@ -12,11 +12,13 @@ from aliciadata_vision.data.molecules import (
     ExclusionReason,
     MoleculeFeatures,
     compile_query,
+    count_heteroatoms,
     dedupe_key,
     is_quinone_like_ring,
     label_with_simple_aromaticity,
     process_mol,
     process_smiles,
+    split_heteroatoms,
 )
 
 QUERY = compile_query("c1ccccc1")
@@ -231,6 +233,26 @@ def test_has_aromatic_ring(smiles: str, aromatic: bool) -> None:
 )
 def test_n_heteroatoms(smiles: str, count: int) -> None:
     assert _features(smiles).n_heteroatoms == count
+
+
+@pytest.mark.parametrize(
+    ("smiles", "expected"),
+    [
+        ("c1ccccc1", (0, 0)),
+        ("c1ccncc1", (1, 0)),  # pyridine: N drawn on the ring
+        ("Clc1ccccc1", (0, 1)),  # substituent label
+        ("CC(=O)Oc1ccccc1C(=O)O", (0, 4)),  # aspirin: all off the ring
+        ("O=C1CCCN1", (1, 1)),  # pyrrolidinone: ring N, exocyclic O
+        ("C1COCCN1", (2, 0)),  # morpholine: non-aromatic ring heteroatoms count as in-ring
+        ("CCO", (0, 1)),
+    ],
+)
+def test_split_heteroatoms(smiles: str, expected: tuple[int, int]) -> None:
+    mol = Chem.MolFromSmiles(smiles)
+    assert split_heteroatoms(mol) == expected
+    assert sum(expected) == count_heteroatoms(mol)
+    # Unsanitized input gives the same counts.
+    assert split_heteroatoms(Chem.MolFromSmiles(smiles, sanitize=False)) == expected
 
 
 def test_every_positive_has_an_aromatic_ring() -> None:

@@ -325,7 +325,8 @@ directory under `output/`.
 Measures how well drawing properties alone (atom-label count, circles, aromatic rings,
 ink, scale) predict the label, fitted on train and scored on validation (see
 [SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#9-evaluation-planned)). Needs stage 4's
-`image_metadata.csv` for the same data config:
+`image_metadata.csv` for the same data config. Heteroatom counts inside and outside rings
+are derived from its `smiles` column at run time, so nothing needs re-rendering:
 
 ```bash
 uv run python -m aliciadata_vision.evaluation.cue_baselines --config configs/data/default.yaml

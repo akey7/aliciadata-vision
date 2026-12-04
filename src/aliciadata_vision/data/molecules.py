@@ -65,7 +65,8 @@ class MoleculeFeatures:
             :func:`has_aromatic_ring`). Every positive has one; for negatives it marks
             heteroaromatic rings such as pyridine or thiophene.
         n_heteroatoms: Number of heavy atoms that are not carbon (drawn as text labels;
-            see :func:`count_heteroatoms`). Added for heteroatom matching (data version 3).
+            see :func:`count_heteroatoms`). Used by the optional heteroatom matching and
+            by the shortcut-cue baselines.
         scaffold_smiles: Bemis-Murcko scaffold SMILES ("" for acyclic molecules).
     """
 
@@ -225,6 +226,30 @@ def count_heteroatoms(mol: Mol) -> int:
     Shared by stage 1 (heteroatom matching) and stage 4 (image metadata).
     """
     return sum(1 for atom in mol.GetAtoms() if atom.GetAtomicNum() not in (1, 6))
+
+
+def split_heteroatoms(mol: Mol) -> tuple[int, int]:
+    """Heteroatoms (as in :func:`count_heteroatoms`) inside any ring, and outside all rings.
+
+    The two counts add up to :func:`count_heteroatoms`. A heteroatom in a ring is drawn on
+    the ring itself, which is what tells e.g. pyridine from benzene; one outside every ring
+    is a label elsewhere in the drawing. Ring membership is topological, so ``mol`` need not
+    be sanitized. Ring membership is found on a copy, so ``mol`` is not changed.
+
+    Returns:
+        ``(in_ring, not_in_ring)``.
+    """
+    mol = Chem.Mol(mol)
+    Chem.FastFindRings(mol)
+    in_ring = not_in_ring = 0
+    for atom in mol.GetAtoms():
+        if atom.GetAtomicNum() in (1, 6):
+            continue
+        if atom.IsInRing():
+            in_ring += 1
+        else:
+            not_in_ring += 1
+    return in_ring, not_in_ring
 
 
 def describe(mol: Mol, query: Mol) -> MoleculeFeatures | Exclusion:

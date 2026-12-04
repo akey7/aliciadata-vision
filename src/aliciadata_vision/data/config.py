@@ -160,7 +160,8 @@ class SamplingConfig(_StrictModel):
             data version 2; ``None`` ignores aromatic rings, as data version 1 did.
         match_heteroatoms: Also match on the number of heteroatoms (non-carbon heavy
             atoms, each drawn as a text label), so label density cannot separate the
-            classes. Off by default; being evaluated for data version 3.
+            classes. Off by default. Evaluated and not adopted (2026-12-04; see
+            docs/SYSTEM_ARCHITECTURE.md, section 4, step 6); kept for reference.
         heteroatom_bin_width: Width of the heteroatom-count bins (with matching on).
         heteroatom_cap: Heteroatom counts at or above this value share one bin.
         capacity_report_sizes: ``molecules_per_class`` values for which the sampling

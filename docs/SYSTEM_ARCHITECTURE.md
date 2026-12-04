@@ -221,7 +221,7 @@ Every decided case gets a unit test.
    aromatic_negative_fraction, aromatic_negative_fraction_max, hard_negative_fraction and
    per-class mean size and ring count from data/interim/chebi_v2/sampling_summary.json -->
 
-   **Heteroatom matching (being evaluated for data version 3).** With
+   **Heteroatom matching (evaluated, not adopted).** With
    `sampling.match_heteroatoms: true`, the strata gain a third key, the heteroatom count
    (non-carbon heavy atoms, each drawn as a text label) in bins of
    `sampling.heteroatom_bin_width`, with counts from `sampling.heteroatom_cap` up sharing
@@ -233,13 +233,24 @@ Every decided case gets a unit test.
    strata have too few negatives *without* an aromatic ring; the sampler then takes more
    aromatic negatives there and fewer elsewhere. Two probe configs
    (`configs/data/probe_heteroatoms_w2.yaml` and `_w3.yaml`, bin widths 2 and 3) produce
-   these reports with matching on. Decision: <!-- TODO(human): record whether heteroatom
-   matching is adopted, with which bins, molecules_per_class and aromatic fraction -->
+   these reports with matching on. **Decision (2026-12-04): not adopted.** The data stay at
+   version 2 (`chebi_v2`: no heteroatom matching, 2,800 per class, aromatic fraction 0.65).
+   The shortcut-cue baselines (section 9, runs 2 and 3) showed that the heteroatom signal
+   comes from heteroatoms drawn inside rings, mostly in the heteroaromatic hard negatives,
+   which is a fair cue. Labels outside rings, the cue that matching would remove, were close
+   to chance. Matching on ring heteroatoms would remove the feature that makes the hard
+   negatives hard. The option and the probe configs stay in the code for reference.
 
-   **Evaluation rule (data version 2).** Synthetic-test results are also reported
-   separately for negatives with and without an aromatic ring (`has_aromatic_ring` in
-   `image_metadata.csv`), so any remaining "aromatic ring present" shortcut shows up as a
-   gap between the two groups.
+   **Evaluation rules (data version 2).** Synthetic-test results are also reported
+   separately for:
+   - negatives with and without an aromatic ring (`has_aromatic_ring` in
+     `image_metadata.csv`), so any remaining "aromatic ring present" shortcut shows up as a
+     gap between the two groups;
+   - positives with and without a heteroatom in a ring (`n_ring_heteroatoms` > 0, derived
+     from the SMILES by `aliciadata_vision.data.molecules.split_heteroatoms`). A model that
+     learned "any heterocycle → negative" instead of looking at the hexagon itself would do
+     worse on positives that also contain a heterocycle (e.g. a benzene ring plus a
+     pyridine), which are common in drug-like molecules and textbooks.
 7. **Split** at the molecule level, so all renderings of one molecule land in the same split
    (70/15/15 by default):
    - `scaffold` (**default; used for the main results**): molecules sharing a Bemis–Murcko
@@ -515,10 +526,16 @@ bond length, line width, heavy atoms, ring count, and stereo bonds. `n_benzene_r
 never used, since it encodes the label.
 
 - **Baselines:** each feature alone as the best single threshold, and logistic regression
-  and gradient boosting on four sets of cues:
+  and gradient boosting on six sets of cues:
   - `non_ring_cues`: atom labels, size, ring count, ink, scale, stereo bonds;
   - two parts of it, `heteroatoms_and_size` and `scale_and_ink`, to show which part
     carries any signal;
+  - `ring_heteroatoms_and_size` and `nonring_heteroatoms_and_size`, which split the
+    heteroatom count into atoms inside a ring and atoms outside every ring (added after
+    run 2). A heteroatom in a ring is drawn on the ring and is part of what tells pyridine
+    or thiophene from benzene, so a model may fairly use it. A label outside every ring is
+    the shortcut. The two counts come from each molecule's SMILES and must add up to the
+    stage-1 heteroatom count, which checks that the SMILES is the molecule drawn;
   - `shortcut_cues`: the non-ring cues plus "any aromatic ring" and the circle count.
 
   Each is run on all images and on each depiction style separately (circle cues exist only
@@ -552,9 +569,48 @@ reconstructs the label (above). That set was replaced after run 1 by the four se
 the primary result is unaffected. The run-1 output is kept as
 `output/cue_baselines/chebi_v2_run1/`.
 
-Run 2 and decision: <!-- TODO(human): insert the heteroatoms_and_size and scale_and_ink
-results from output/cue_baselines/chebi_v2/cue_baselines.json and the decision on
-heteroatom matching -->
+**Run 2 (chebi_v2, 2026-12-04, all validation images).** Gradient boosting on
+`heteroatoms_and_size` reached 0.712 (0.682–0.743), the same as on all non-ring cues (0.716,
+0.688–0.744); logistic regression 0.642. On `scale_and_ink`, gradient boosting reached 0.530
+(0.507–0.554) and logistic regression 0.552 (0.522–0.582). The non-ring signal comes from
+heteroatom count relative to molecule size, not from rendering. Because the heteroatom
+count alone (0.577) and the linear model score lower, the signal is non-linear (something
+like label density). `shortcut_cues` reached 0.826 (gradient boosting) and 0.821 (logistic
+regression).
+
+Run 2 left one question open. By design, 65% of negatives have an aromatic ring and no
+benzene ring; those rings are mostly heteroaromatic, so they carry a heteroatom drawn on the
+ring. Part of the heteroatom signal may therefore be the fair cue that tells a heteroaromatic
+ring from benzene, not label density elsewhere. Run 3 adds the in-ring / outside-ring split
+to find out.
+
+**Rule for run 3 (pre-declared 2026-12-04, before run 3).** The deciding result is gradient
+boosting on `nonring_heteroatoms_and_size`, all validation images:
+
+- point estimate 0.70 or above: label density outside rings is a real shortcut, and
+  heteroatom matching is adopted (data version 3), matching on heteroatoms outside rings if
+  that is feasible, otherwise on the total;
+- 95% CI at or below 0.60: the shortcut is weak, matching is not adopted, and results are
+  reported by heteroatom count;
+- between the two: the human decides, also weighing `ring_heteroatoms_and_size`.
+
+Run 2's output is kept as `output/cue_baselines/chebi_v2_run2/`.
+
+**Run 3 (chebi_v2, 2026-12-04, all validation images).** Deciding result: gradient
+boosting on `nonring_heteroatoms_and_size`, 0.573 (0.541–0.605); logistic regression 0.581
+(0.548–0.615); the count outside rings alone 0.531 (0.513–0.550). On
+`ring_heteroatoms_and_size`, gradient boosting reached 0.820 (0.794–0.845) and logistic
+regression 0.700 (0.668–0.729); the in-ring count alone 0.656 (0.626–0.688). The deciding
+point estimate is far below 0.70, but the CI's upper end (0.605) is just above 0.60, so
+under the rule the decision fell to the human.
+
+**Decision (2026-12-04): heteroatom matching is not adopted** (section 4, step 6). Labels
+outside rings are a weak shortcut. The run-2 signal came from heteroatoms drawn in rings,
+mostly the ring atom that tells a heteroaromatic hard negative from benzene, which a model
+should use. At the molecule level, though, "a heteroatom in some ring" is coarser than "a
+letter in this hexagon": a model could learn "any heterocycle → negative". That is checked
+at evaluation by reporting positives with and without ring heteroatoms separately
+(section 4, step 6, evaluation rules).
 
 ### General
 
@@ -711,9 +767,11 @@ output/<run_id>/
     density differs by class (`n_heteroatoms`). Taking more heteroaromatic negatives made
     this larger: mean heteroatoms per molecule, negatives vs positives, were 6.6 vs 5.8 in
     the v1 dev render and 8.2 vs 5.8 in the first v2 dev render (2026-12-03, before the
-    aromatic fraction was made exact; 76% aromatic negatives). Not controlled in data
-    version 2 (heteroatom matching is being evaluated; section 4, step 6); report results by
-    heteroatom count.
+    aromatic fraction was made exact; 76% aromatic negatives). Not controlled: the
+    shortcut-cue baselines (section 9) showed that labels outside rings barely predict the
+    class, and that the difference comes mainly from heteroatoms drawn in rings, so
+    heteroatom matching was not adopted (section 4, step 6). Report results by heteroatom
+    count, and positives with and without ring heteroatoms separately.
   - *Number of circles.* Even when both classes have aromatic rings, positives often have
     several benzene rings: in that v2 dev render, circle-style images averaged 1.95 circles
     (positives) vs 1.18 (negatives). Report results by `n_circles_drawn`.

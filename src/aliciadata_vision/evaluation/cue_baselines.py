@@ -13,8 +13,12 @@ For each image subset (all images, Kekule-style only, circle-style only) it repo
 - every cue feature alone, as the best single threshold (fitted on train);
 - logistic regression and gradient boosting on sets of cues (:data:`FEATURE_SETS`): the
   cues that do not concern rings, two parts of them (heteroatoms with size; scale and ink),
-  and all shortcut cues together. No set combines two ring counts whose difference is the
-  number of benzene rings (:data:`LEAKY_PAIRS`).
+  heteroatoms inside vs outside rings (each with size), and all shortcut cues together. No
+  set combines two ring counts whose difference is the number of benzene rings
+  (:data:`LEAKY_PAIRS`).
+
+The heteroatom counts inside and outside rings are derived from the ``smiles`` column
+(:func:`add_heteroatom_split`) and must add up to stage 1's ``n_heteroatoms``.
 
 Scores are balanced accuracy (with a bootstrap 95% CI that resamples molecules, since the
 renders of one molecule are not independent) and ROC-AUC. Columns that encode the label
@@ -41,6 +45,7 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 import pandas as pd
+from rdkit import Chem
 from sklearn.ensemble import HistGradientBoostingClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import roc_auc_score
@@ -49,6 +54,7 @@ from sklearn.preprocessing import StandardScaler
 
 from aliciadata_vision.data.chebi import file_sha256
 from aliciadata_vision.data.config import DataConfig, load_data_config
+from aliciadata_vision.data.molecules import split_heteroatoms
 from aliciadata_vision.utils.paths import get_data_dir, get_output_dir
 from aliciadata_vision.utils.provenance import environment_summary, git_commit
 from aliciadata_vision.utils.seed import make_rng
@@ -68,6 +74,8 @@ EVAL_SPLIT = "val"
 # Properties visible in a drawing without recognizing a benzene ring.
 CUE_FEATURES: dict[str, str] = {
     "n_heteroatoms": "atom labels other than C (text density)",
+    "n_ring_heteroatoms": "heteroatoms inside a ring (drawn on the ring, e.g. pyridine N)",
+    "n_nonring_heteroatoms": "heteroatoms outside every ring (labels elsewhere)",
     "n_circles_drawn": "circles drawn (circle style only; 0 in Kekule style)",
     "has_aromatic_ring": "any aromatic ring (circle or alternating bonds)",
     "n_aromatic_rings": "aromatic rings of any kind",
@@ -79,6 +87,9 @@ CUE_FEATURES: dict[str, str] = {
     "num_rings": "ring count (matched by sampling)",
     "n_stereo_bonds_drawn": "wedge and hash bonds (0 in render version 2)",
 }
+# Cue features not written by stage 4: derived here from the SMILES column
+# (:func:`add_heteroatom_split`).
+DERIVED_FEATURES: tuple[str, ...] = ("n_ring_heteroatoms", "n_nonring_heteroatoms")
 # Cues that say nothing about rings: what heteroatom matching would address.
 NON_RING_CUES: tuple[str, ...] = (
     "n_heteroatoms",
@@ -95,6 +106,11 @@ FEATURE_SETS: dict[str, tuple[str, ...]] = {
     # Which part of non_ring_cues carries the signal: label density given size, or scale.
     "heteroatoms_and_size": ("n_heteroatoms", "heavy_atoms", "num_rings"),
     "scale_and_ink": ("ink_fraction", "bond_length_px", "line_width_px"),
+    # Which heteroatoms carry the heteroatoms_and_size signal. Those in a ring are part of
+    # what tells a heteroaromatic ring from benzene (a fair cue); those outside every ring
+    # are label density elsewhere (a shortcut). Added after run 2 (2026-12-04).
+    "ring_heteroatoms_and_size": ("n_ring_heteroatoms", "heavy_atoms", "num_rings"),
+    "nonring_heteroatoms_and_size": ("n_nonring_heteroatoms", "heavy_atoms", "num_rings"),
     # All shortcut cues together, without a combination that reconstructs the label.
     "shortcut_cues": (*NON_RING_CUES, "has_aromatic_ring", "n_circles_drawn"),
 }
@@ -122,6 +138,47 @@ def check_feature_sets(feature_sets: dict[str, tuple[str, ...]]) -> None:
                     f"feature set {name!r} combines {first} and {second}, which together "
                     "reconstruct the label"
                 )
+
+
+def add_heteroatom_split(metadata: pd.DataFrame) -> pd.DataFrame:
+    """Add :data:`DERIVED_FEATURES` (heteroatoms in / outside rings) from ``smiles``.
+
+    Columns already present are kept. Each unique SMILES is parsed once (unsanitized, as
+    ring membership is topological). The two counts must add up to the ``n_heteroatoms``
+    column written by stage 1, which checks that ``smiles`` is the molecule that was drawn.
+
+    Returns:
+        A copy of ``metadata`` with both columns.
+
+    Raises:
+        ValueError: If ``smiles`` or ``n_heteroatoms`` is missing, a SMILES cannot be
+            parsed, or the counts disagree with ``n_heteroatoms``.
+    """
+    if all(name in metadata.columns for name in DERIVED_FEATURES):
+        return metadata
+    missing = sorted({"smiles", "n_heteroatoms"} - set(metadata.columns))
+    if missing:
+        raise ValueError(f"image metadata lacks columns {missing}; re-run stage 4")
+    counts: dict[str, tuple[int, int]] = {}
+    for smiles in metadata["smiles"].unique():
+        mol = Chem.MolFromSmiles(str(smiles), sanitize=False)
+        if mol is None:
+            raise ValueError(f"cannot parse SMILES {smiles!r}")
+        counts[str(smiles)] = split_heteroatoms(mol)
+    out = metadata.copy()
+    keys = out["smiles"].astype(str)
+    out["n_ring_heteroatoms"] = keys.map(lambda s: counts[s][0]).astype(np.int64)
+    out["n_nonring_heteroatoms"] = keys.map(lambda s: counts[s][1]).astype(np.int64)
+    total = out["n_ring_heteroatoms"] + out["n_nonring_heteroatoms"]
+    mismatch = out.loc[total != out["n_heteroatoms"], "source_id"].unique()
+    if len(mismatch):
+        raise ValueError(
+            f"{len(mismatch)} molecules' SMILES do not give their n_heteroatoms "
+            f"(e.g. {list(mismatch[:5])})"
+        )
+    return out
+
+
 REQUIRED_COLUMNS: tuple[str, ...] = (
     "source_id",
     "label",
@@ -317,7 +374,10 @@ def evaluate_cues(metadata: pd.DataFrame, *, seed: int, n_bootstrap: int) -> pd.
     """
     missing = sorted(set(REQUIRED_COLUMNS) - set(metadata.columns))
     if missing:
-        raise ValueError(f"image metadata lacks columns {missing}; re-run stage 4")
+        raise ValueError(
+            f"image metadata lacks columns {missing}; re-run stage 4 (derived columns "
+            f"{list(DERIVED_FEATURES)} come from add_heteroatom_split)"
+        )
     check_feature_sets(FEATURE_SETS)
 
     fit_all = metadata[metadata["split"] == FIT_SPLIT]
@@ -403,7 +463,7 @@ def run(
     if existing and not overwrite:
         raise FileExistsError(f"{out_dir} already contains {existing}; use --overwrite")
 
-    metadata = pd.read_csv(source)
+    metadata = add_heteroatom_split(pd.read_csv(source))
     results = evaluate_cues(metadata, seed=config.seed, n_bootstrap=n_bootstrap)
     summary: dict[str, Any] = {
         "dataset": config.name,
