@@ -217,9 +217,17 @@ Every decided case gets a unit test.
    Data version 2 (`default.yaml`, 2,800 per class): the strata allow at most 0.665
    aromatic negatives (as estimated). A first run, before the fraction was made exact,
    reached 0.653 aromatic and 0.804 hard negatives, with matched size (22.79 vs 22.84 heavy
-   atoms) and rings (2.66 vs 2.67). Final values: <!-- TODO(human): insert
-   aromatic_negative_fraction, aromatic_negative_fraction_max, hard_negative_fraction and
-   per-class mean size and ring count from data/interim/chebi_v2/sampling_summary.json -->
+   atoms) and rings (2.66 vs 2.67). Final values (`data/interim/chebi_v2/sampling_summary.json`,
+   exact fraction): **2,800 molecules per class** (5,600 total) from 29 of 43 strata, out of
+   22,138 molecules available. Aromatic negatives exactly 0.65 (1,820 of 2,800; the strata
+   allow 0 to 0.665, from 2,112 aromatic negatives available), and 0.8046 hard negatives;
+   62 negatives are `quinone_like`. Size and ring count stay matched: mean heavy atoms
+   22.79 (negatives) vs 22.84 (positives), median 22 in both; mean rings 2.66 vs 2.67.
+   Heteroatoms are not matched: mean 7.84 vs 5.92, median 7 vs 5 (section 15). Zero
+   disagreements between the two aromaticity models. Capacity report (largest exact
+   aromatic fraction the strata allow): 0.998 at 500 per class, 0.943 at 1,000, 0.880 at
+   1,500, 0.816 at 2,000, 0.720 at 2,500, 0.665 at 2,800, 0.633 at 3,000, and 0.321 at the
+   maximum of 6,353.
 
    **Heteroatom matching (evaluated, not adopted).** With
    `sampling.match_heteroatoms: true`, the strata gain a third key, the heteroatom count
@@ -407,6 +415,21 @@ inference:
 Any photo-only step (such as cropping or deskewing) is a documented, config-gated option and
 is reported as part of the method.
 
+**Photo post-processing done before the pipeline.** The human processed the photos by hand
+before they were placed in `data/textbook_photos/`. This is part of the method and is
+reported with it, although no code in this repository does it:
+- every photo was converted to grayscale, so coloured text in the figures cannot become a
+  feature;
+- levels were adjusted for consistent contrast.
+
+Synthetic images get neither step outside the pipeline. Grayscale conversion (step 2) makes
+no difference to photos that are already gray.
+
+Uneven shadows and photos taken at an angle were left in **on purpose**, to see whether a
+model trained on clean renders can cope with messier real-world data. Adding a deskew or
+shadow-removal option for photos would therefore change the experiment. Such an option
+would have to be reported as a separate condition, not as the default.
+
 Training-time augmentation is separate from preprocessing and is switchable per family so
 each can be ablated:
 
@@ -454,7 +477,30 @@ photo-set performance or at the photos:
 - **Explicit carbons and comic mode:** these stand in for older books that write out carbon
   atoms and for hand-drawn diagrams.
 
-<!-- TODO(human): confirm the ACS Document 1996 figures against the ChemDraw style sheet and the IUPAC 2008 graphical-representation recommendations (Brecher, Pure Appl. Chem. 80, 277), and add the citations. -->
+**Sources and checks** (researched 2026-12-04):
+- *ACS Document 1996:* fixed bond length 14.4 pt, line width 0.6 pt, bond spacing 18% of
+  the bond length, bold width 2 pt, hash spacing 2.5 pt; atom labels in 10 pt Arial. These
+  are the values of ChemDraw's "ACS Document 1996" style as reported by Revvity's ChemDraw
+  support pages, the Wikipedia chemistry structure-drawing style guide, and ChemAxon's
+  instructions for the ACS 1996 style. They agree with each other, but the ChemDraw style
+  sheet itself was not consulted.
+- *IUPAC:* J. Brecher, "Graphical representation standards for chemical structure diagrams
+  (IUPAC Recommendations 2008)", *Pure Appl. Chem.* **80**(2), 277–410 (2008),
+  doi:[10.1351/pac200880020277](https://doi.org/10.1351/pac200880020277). It gives ratios
+  rather than one style:
+  - double-bond separation above 33% of the bond length should be avoided (GR-1.6). The
+    `bond_spacing` range (12–25%) is within that;
+  - bond lines should be about as thick as the atom-label font's stroke, and never more
+    than four times or less than a quarter of it (GR-1.2);
+  - lines thinner than 0.5 pt should be avoided (GR-0.4). At the ACS bond length, the
+    lower end of the `lines` range (0.03 × 14.4 pt ≈ 0.43 pt) is slightly thinner than
+    that. This is deliberate, since the range is meant to cover thin print; it is outside
+    the IUPAC recommendation and was kept by decision (2026-12-04);
+  - bonds shorter than twice the atom-label height should be avoided (GR-1.1), and printed
+    text is usually 8–14 pt (GR-0.3).
+
+  Whether the label-size range keeps bonds at least twice the label height was not checked.
+
 
 No "look but don't score" photo subset was used. Translation, blur, noise, and paper effects
 belong to training-time degradation, not to rendering.
@@ -664,7 +710,27 @@ The reviewer records notes (for example error categories such as "caption text",
 depiction", "label ambiguous", "poor photo quality") in a separate review file they own.
 Analysis code may read that file to count errors by category, but never changes labels.
 
-<!-- TODO(human): decide the review file's location and format. -->
+**Review file (decided 2026-12-04).**
+
+- **Location:** `reviews/<run id>.csv` at the repository root, one file per reviewed run.
+  The run ID is the same one as in the predictions table. The folder is outside `output/`
+  because review files are written by hand, while `output/` holds only generated files. No
+  code creates or edits these files. The reviewer creates the folder and the files.
+- **Format:** CSV, UTF-8, one row per reviewed photo, with these columns:
+
+  | Column | Content |
+  |---|---|
+  | `image_id` | the photo's ID, exactly as in the predictions table |
+  | `your_label_judgment` | the reviewer's own reading of the diagram: `1` (benzene ring), `0` (no benzene ring) or `unsure`. With blinding on, it is recorded before the model's answer is shown |
+  | `error_category` | empty if the model was right. Otherwise one of `caption_text`, `unusual_depiction`, `label_ambiguous`, `poor_photo_quality`, `other` |
+  | `notes` | free text |
+
+- **How it is used:** analysis code reads the file to count errors by category and to
+  compare the reviewer's judgment with the folder label. It never writes to the file and
+  never changes a photo's label. Where the judgment and the folder label disagree, that
+  is reported as such, and the reviewer decides what to do about it.
+- **Version control:** the files contain IDs and notes, not images. Whether to commit them
+  is the human's choice.
 
 ---
 
@@ -737,10 +803,14 @@ output/<run_id>/
 - **The photos test one depiction convention.** All photos use alternating double bonds, so
   photo-set results say nothing about how a model handles circle depictions; that is
   measured only on synthetic images.
-- **Photo confounds cannot be measured statistically.** Source book, era, drawing convention,
-  captions, crop, paper color, lighting, focus, and camera are not recorded per photo. They
-  are examined only through attribution overlays and the human review. If one class comes
-  mostly from one book or era, photo-set accuracy may reflect that rather than the ring.
+- **Photo confounds cannot be measured statistically.** Captions, crop, shadows, viewing
+  angle, focus, and residual paper tone are not recorded per photo. They are examined only
+  through attribution overlays and the human review. All photos come from one textbook and
+  its solutions manual (both 2003) and were taken with one camera. Book and era therefore
+  cannot differ by class, but results describe that book's style. The photos were made
+  grayscale and contrast-adjusted, which removes colour cast. Shadows and angles vary on
+  purpose (section 6). Both classes were photographed in the same sessions, so lighting
+  conditions do not differ by class.
 - **Small photo set.** With about 400 photos, a 95% CI on accuracy is roughly ±3–5 percentage
   points, so small differences between models on photos are usually not meaningful.
 - **Photo labels follow the human's reading** of each diagram using the definition in §3;

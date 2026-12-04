@@ -99,8 +99,19 @@ The project uses the **3-star** entries, which ChEBI curators have checked by ha
 - **Where it goes:** `data/raw/chebi/chebi_lite_3_stars.sdf.gz`, the path set in
   `configs/data/*.yaml` (`source.path`, relative to `data/`).
 - **License and citation:**
-  <!-- TODO(human): confirm ChEBI's license (the FTP folder has a LICENSE file; believed to be CC BY 4.0) and add the citation ChEBI requests. -->
-  _to be confirmed_
+  ChEBI states that its data are available under the Creative Commons Attribution 4.0
+  license (CC BY 4.0) and are also governed by EMBL-EBI's terms of use
+  (<https://www.ebi.ac.uk/chebi/about>, checked 2026-12-04). Under "To cite ChEBI", the
+  page asks for:
+
+  > Malik, A., Arsalan, M., Moreno, C., Mosquera, J., Félix, E., Kizilören, T.,
+  > Muthukrishnan, V., Zdrazil, B., Leach, A. R., and O'Boyle, N. M. (2025). ChEBI:
+  > re-engineered for a sustainable future. *Nucleic Acids Research*.
+  > doi:[10.1093/nar/gkaf1271](https://doi.org/10.1093/nar/gkaf1271)
+
+  The issue is listed elsewhere as volume 54(D1), D1768–D1778 (January 2026); ChEBI's own
+  page gives no volume or pages.
+  
 - **Versioning:** ChEBI publishes a new release every month, and the file in `SDF/` is
   replaced each time. Older releases are kept under
   <https://ftp.ebi.ac.uk/pub/databases/chebi/archive/>. ChEBI publishes no checksums, so the
@@ -148,7 +159,8 @@ Stage 4 draws atom labels with four font files, placed in `data/raw/fonts/` (the
 | `DejaVuSans.ttf` | DejaVu Sans | <https://github.com/dejavu-fonts/dejavu-fonts/releases> (the `dejavu-fonts-ttf-*.zip` archive, `ttf/` folder) | Bitstream Vera / DejaVu license (free) |
 | `CourierPrime-Regular.ttf` | Courier Prime | <https://github.com/quoteunquoteapps/CourierPrime> (the archive names the regular face `Courier Prime.ttf`; rename it when copying, and skip the Bold and Italic files) | SIL Open Font License 1.1 |
 
-<!-- TODO(human): record the release version of each font archive used. -->
+Versions: the latest release of each font archive as of 2026-12-03. The SHA-256 of each
+file (below) pins the exact files used.
 
 Fonts are pinned like the ChEBI file. On the first run, each font's `sha256` is `null`, so
 the run logs and records the actual hash (in `render_summary.json`, under `fonts`). Copy
@@ -300,18 +312,41 @@ synthetic data; see "Label definition" in
 **Source textbooks.** The photos come from the following books. There is no per-photo source
 information; this is one list for the whole set.
 
-<!-- TODO(human): list the source textbooks (title, author, edition, year). -->
-- _to be added_
+- John McMurry, *Organic Chemistry*, 6th edition (2003).
+- Susan McMurry and John E. McMurry, *Study Guide and Solutions Manual* for *Organic
+  Chemistry*, 6th edition (2003).
+
+Because every photo comes from one textbook and its companion manual, both classes share
+one drawing convention, typeface, and print process. That removes the risk that a source
+book differs by class, but the photo-set results describe one book's style, not printed
+diagrams in general.
 
 **How the photos were captured and labeled.**
 
-<!-- TODO(human): describe the capture device, lighting, cropping, and how labels were assigned and checked. -->
-- Capture: _to be added_
-- Labeling: _to be added_
+- **Capture:** Canon PowerShot S95 digital camera, in sunlight through a window. Shadows
+  differ between photos and some were taken at an angle, **on purpose**: the set tests
+  whether a model trained on clean renders copes with messier real-world photos.
+- **Post-processing (by hand, before the photos go into `data/textbook_photos/`):**
+  converted to grayscale, so coloured text in the figures cannot be learned as a feature,
+  and levels adjusted for consistent contrast. This removes the colour cast of natural
+  light. See [SYSTEM_ARCHITECTURE.md, section 6](SYSTEM_ARCHITECTURE.md#6-shared-preprocessing-planned).
+- **Cropping:** one molecule per image.
+- **Labeling:** by hand, by the project author, using the label definition above. Each
+  photo's label is the class folder it was sorted into. One person labeled the set, and no
+  second, independent labeling was done.
 
 **Assembling a comparable set.** Photograph diagrams from printed chemistry books with a phone
-or camera, crop each to roughly one diagram, sort them into the two class folders using the
-label definition above, and aim for a similar number of images in each class.
+or camera, crop each to roughly one diagram, convert to grayscale and even out the contrast,
+sort them into the two class folders using the label definition above, and aim for a similar
+number of images in each class.
+
+**Reviewing the model's classifications.** After a photo-set evaluation, record your review
+in `reviews/<run id>.csv` at the repository root (create the folder the first time). It has
+one row per photo and the columns `image_id`, `your_label_judgment` (`1`, `0` or `unsure`),
+`error_category` (empty if the model was right; otherwise `caption_text`,
+`unusual_depiction`, `label_ambiguous`, `poor_photo_quality` or `other`) and `notes`. The
+file is yours: code only reads it. Full description: [SYSTEM_ARCHITECTURE.md, section
+10](SYSTEM_ARCHITECTURE.md#10-human-review-of-photo-classifications-planned).
 
 ---
 
