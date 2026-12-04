@@ -11,11 +11,14 @@ import pytest
 from aliciadata_vision.data.config import DataConfig
 from aliciadata_vision.evaluation.cue_baselines import (
     CUE_FEATURES,
+    FEATURE_SETS,
     LEAKY_COLUMNS,
+    LEAKY_PAIRS,
     RESULT_COLUMNS,
     Threshold,
     balanced_accuracy,
     bootstrap_ci,
+    check_feature_sets,
     evaluate_cues,
     fit_threshold,
     primary_result,
@@ -150,6 +153,37 @@ def test_leaky_columns_are_never_features() -> None:
     assert not set(LEAKY_COLUMNS) & set(CUE_FEATURES)
     results = evaluate_cues(_metadata(), seed=0, n_bootstrap=0)
     assert not set(results["name"]) & set(LEAKY_COLUMNS)
+
+
+def test_repository_feature_sets_have_no_leaky_pair() -> None:
+    check_feature_sets(FEATURE_SETS)  # raises on a leak
+    for features in FEATURE_SETS.values():
+        for first, second in LEAKY_PAIRS:
+            assert not (first in features and second in features)
+
+
+@pytest.mark.parametrize(
+    ("features", "message"),
+    [
+        (("n_aromatic_rings", "n_heteroaromatic_rings"), "reconstruct the label"),
+        (("n_circles_drawn", "n_heteroatoms", "n_heteroaromatic_rings"), "reconstruct"),
+        (("n_heteroatoms", "n_benzene_rings"), "non-cue columns"),
+    ],
+)
+def test_check_feature_sets_rejects_leaks(features: tuple[str, ...], message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        check_feature_sets({"bad": features})
+
+
+def test_every_feature_set_is_evaluated() -> None:
+    results = evaluate_cues(_metadata(), seed=0, n_bootstrap=0)
+    models = set(results.loc[results["kind"] == "model", "name"])
+    expected = {
+        f"{model}:{name}"
+        for name in FEATURE_SETS
+        for model in ("logistic_regression", "gradient_boosting")
+    }
+    assert models == expected
 
 
 def test_evaluate_cues_requires_columns() -> None:

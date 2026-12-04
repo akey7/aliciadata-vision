@@ -515,9 +515,18 @@ bond length, line width, heavy atoms, ring count, and stereo bonds. `n_benzene_r
 never used, since it encodes the label.
 
 - **Baselines:** each feature alone as the best single threshold, and logistic regression
-  and gradient boosting on all cues and on the cues that do not concern rings. Each is run
-  on all images and on each depiction style separately (circle cues exist only in circle
-  style).
+  and gradient boosting on four sets of cues:
+  - `non_ring_cues`: atom labels, size, ring count, ink, scale, stereo bonds;
+  - two parts of it, `heteroatoms_and_size` and `scale_and_ink`, to show which part
+    carries any signal;
+  - `shortcut_cues`: the non-ring cues plus "any aromatic ring" and the circle count.
+
+  Each is run on all images and on each depiction style separately (circle cues exist only
+  in circle style).
+- **No set may reconstruct the label.** Aromatic rings (or circles, one per aromatic ring in
+  circle style) minus heteroaromatic rings is the number of all-carbon aromatic rings, which
+  is the label. Each count is a fair cue on its own, but no model sees both; the code
+  refuses such a set.
 - **Splits:** fitted on train, scored on validation. The test split is never read, because
   the result feeds a data-design decision.
 - **Scores:** balanced accuracy with a bootstrap 95% CI that resamples *molecules* (the
@@ -531,8 +540,21 @@ on all validation images of the v2 default dataset (`chebi_v2`). If its 95% CI l
 below 0.60, the cue is weak: heteroatom matching is not adopted, and results are reported
 by heteroatom count. If the point estimate is 0.70 or above, matching is adopted (data
 version 3). Between the two, the human decides, also weighing the `non_ring_cues` models.
-Every other number is exploratory. Results: <!-- TODO(human): insert primary result from
-output/cue_baselines/chebi_v2/cue_baselines.json and the decision -->
+Every other number is exploratory.
+
+**Run 1 (chebi_v2, 2026-12-04).** Primary: balanced accuracy 0.577 (95% CI 0.547–0.609),
+the middle zone, so the decision is the human's. Exploratory: gradient boosting on the
+non-ring cues reached 0.716 (0.688–0.744), logistic regression 0.634; heavy atoms, ring
+count, ink, bond length, and line width alone were near chance (0.45–0.52); "any aromatic
+ring" 0.664 and "any heteroaromatic ring → negative" 0.707. Run 1 also had an `all_cues`
+set that combined aromatic and heteroaromatic ring counts; it scored 1.0 because the pair
+reconstructs the label (above). That set was replaced after run 1 by the four sets above;
+the primary result is unaffected. The run-1 output is kept as
+`output/cue_baselines/chebi_v2_run1/`.
+
+Run 2 and decision: <!-- TODO(human): insert the heteroatoms_and_size and scale_and_ink
+results from output/cue_baselines/chebi_v2/cue_baselines.json and the decision on
+heteroatom matching -->
 
 ### General
 

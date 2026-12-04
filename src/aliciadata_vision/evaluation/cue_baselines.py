@@ -11,8 +11,10 @@ the **train** split and scored on the **validation** split; the test split is ne
 For each image subset (all images, Kekule-style only, circle-style only) it reports:
 
 - every cue feature alone, as the best single threshold (fitted on train);
-- logistic regression and gradient boosting on all cue features, and on the cues that do
-  not concern rings (labels, ink, scale).
+- logistic regression and gradient boosting on sets of cues (:data:`FEATURE_SETS`): the
+  cues that do not concern rings, two parts of them (heteroatoms with size; scale and ink),
+  and all shortcut cues together. No set combines two ring counts whose difference is the
+  number of benzene rings (:data:`LEAKY_PAIRS`).
 
 Scores are balanced accuracy (with a bootstrap 95% CI that resamples molecules, since the
 renders of one molecule are not independent) and ROC-AUC. Columns that encode the label
@@ -88,11 +90,38 @@ NON_RING_CUES: tuple[str, ...] = (
     "n_stereo_bonds_drawn",
 )
 FEATURE_SETS: dict[str, tuple[str, ...]] = {
-    "all_cues": tuple(CUE_FEATURES),
+    # Every cue that is not ring-specific (what heteroatom matching would address).
     "non_ring_cues": NON_RING_CUES,
+    # Which part of non_ring_cues carries the signal: label density given size, or scale.
+    "heteroatoms_and_size": ("n_heteroatoms", "heavy_atoms", "num_rings"),
+    "scale_and_ink": ("ink_fraction", "bond_length_px", "line_width_px"),
+    # All shortcut cues together, without a combination that reconstructs the label.
+    "shortcut_cues": (*NON_RING_CUES, "has_aromatic_ring", "n_circles_drawn"),
 }
 # Columns derived from the label itself; never used as features.
 LEAKY_COLUMNS: tuple[str, ...] = ("label", "n_benzene_rings")
+# Pairs that reconstruct the label when combined: aromatic rings (or circles, one per
+# aromatic ring in circle style) minus heteroaromatic rings = all-carbon aromatic rings,
+# i.e. benzene rings. Each is a fair single cue; no model may see both. (Run 1 on chebi_v2,
+# 2026-12-04, had an "all_cues" set with both and scored 1.0 for that reason.)
+LEAKY_PAIRS: tuple[tuple[str, str], ...] = (
+    ("n_aromatic_rings", "n_heteroaromatic_rings"),
+    ("n_circles_drawn", "n_heteroaromatic_rings"),
+)
+
+
+def check_feature_sets(feature_sets: dict[str, tuple[str, ...]]) -> None:
+    """Raise ``ValueError`` if a feature set uses a leaky column or a leaky pair."""
+    for name, features in feature_sets.items():
+        unknown = sorted(set(features) - set(CUE_FEATURES))
+        if unknown:
+            raise ValueError(f"feature set {name!r} uses non-cue columns {unknown}")
+        for first, second in LEAKY_PAIRS:
+            if first in features and second in features:
+                raise ValueError(
+                    f"feature set {name!r} combines {first} and {second}, which together "
+                    "reconstruct the label"
+                )
 REQUIRED_COLUMNS: tuple[str, ...] = (
     "source_id",
     "label",
@@ -289,6 +318,7 @@ def evaluate_cues(metadata: pd.DataFrame, *, seed: int, n_bootstrap: int) -> pd.
     missing = sorted(set(REQUIRED_COLUMNS) - set(metadata.columns))
     if missing:
         raise ValueError(f"image metadata lacks columns {missing}; re-run stage 4")
+    check_feature_sets(FEATURE_SETS)
 
     fit_all = metadata[metadata["split"] == FIT_SPLIT]
     eval_all = metadata[metadata["split"] == EVAL_SPLIT]  # the test split is never used
