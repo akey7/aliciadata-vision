@@ -597,6 +597,40 @@ belong to training-time degradation, not to rendering.
   validation data only, then scored on the synthetic test set and the photos.
   XGBoost/LightGBM were not chosen: they would duplicate gradient boosting that is already
   installed and add a dependency.
+
+  **Implementation (baselines 1–4).** Defined in `configs/experiment/baselines.yaml`
+  (`BaselineExperimentConfig`), built by `aliciadata_vision.models.baselines`, and fitted by
+  `aliciadata_vision.training.fit_baselines`.
+  - **Features** (`aliciadata_vision.models.features`) are computed from the shared
+    preprocessing's 224 px grayscale image:
+    - `pixels`: box-averaged to 32 × 32, values in [0, 1];
+    - `hog`: scikit-image HOG with 9 orientations, 16 px cells, and 2 × 2 blocks with
+      L2-Hys normalization, giving 6,084 features. At 224 px a bond is about 24 px long,
+      so one cell holds about one bond.
+
+    Both depend on position or orientation, and the renders are rotated by up to 360°. So
+    these baselines are expected to do poorly, which shows how much the task needs a model
+    that is invariant to rotation and position.
+  - **Models:**
+    - the dummy classifier, in two forms (always the majority class; random in proportion
+      to the classes);
+    - logistic regression on standardized features, L2 penalty;
+    - `HistGradientBoostingClassifier` with early stopping off, since early stopping would
+      take its own validation set out of the training data.
+  - **Selection:** every point of a small grid (`C` for logistic regression; learning rate
+    and leaf count for boosting) is fitted on train and scored on validation. The best by
+    validation balanced accuracy is kept, and ties go to the simpler or more regularized
+    setting listed first. The fitted model is the one trained on train only; it is not
+    refitted on train + validation, so validation scores stay honest.
+  - **Never read:** the test split and the photos.
+  - **Seeds:** logistic regression and boosting (without subsampling) are deterministic
+    given the data. The seed affects only the stratified dummy classifier.
+  - **Outputs** in `output/baselines/<experiment>/`:
+    - `grid_scores.csv`;
+    - `val_predictions.csv`;
+    - `models/<baseline>.pkl` (the fitted model with its spec and preprocessing settings);
+    - `summary.json` (the selections, resolved configs, metadata hash, seed, git commit, and
+      environment).
 - **Pretrained backbones** from `torchvision.models` (e.g. ResNet-18/50, EfficientNet,
   ConvNeXt-Tiny), each under four regimes: frozen feature extractor + linear head, partial
   fine-tuning, full fine-tuning, and random initialization.

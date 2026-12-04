@@ -391,6 +391,28 @@ baseline) and `cue_baselines.json` (the pre-declared primary result, all results
 provenance). It refuses to replace earlier results unless you add `--overwrite`;
 `--n-bootstrap` sets the bootstrap replicates (default 1000).
 
+### Classical baselines
+
+Fits the dummy, logistic-regression, and gradient-boosting baselines on the synthetic
+train split. Each one's hyperparameters are chosen on validation (see
+[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#7-models-planned), section 7). Needs the
+rendered dataset named by the experiment config's `data_config`:
+
+```bash
+uv run python -m aliciadata_vision.training.fit_baselines --config configs/experiment/baselines.yaml
+```
+
+It writes `output/baselines/<experiment name>/`:
+- `grid_scores.csv`: validation scores of every grid point;
+- `val_predictions.csv`: the selected models' validation predictions;
+- `models/`: the fitted models;
+- `summary.json`: the selections and provenance.
+
+It never reads the test split or the photos; those are scored later by the evaluation
+script. It refuses to replace earlier results unless you add `--overwrite`. Preprocessing
+and HOG over about 9,500 images take a few minutes on CPU, and gradient boosting on 6,084
+HOG features takes several more.
+
 ```bash
 # Placeholders: commands and config paths will be confirmed when the code exists.
 uv run python -m aliciadata_vision.training.train --config configs/experiment/<name>.yaml
