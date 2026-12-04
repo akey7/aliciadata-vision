@@ -335,6 +335,21 @@ diagrams in general.
   photo's label is the class folder it was sorted into. One person labeled the set, and no
   second, independent labeling was done.
 
+**Checking the folder.** This command indexes the photos with the rules above and logs the
+count per class. It reads only and writes nothing:
+
+```bash
+uv run python -m aliciadata_vision.data.photos --config configs/photos/textbook.yaml
+```
+
+If anything breaks a rule, it stops with one message that lists every problem:
+- unknown or missing class folders;
+- stray or nested files;
+- unsupported extensions;
+- identical photos (same file contents) in two places.
+
+Identical photos are only reported. Deciding which copy and label are right is up to you.
+
 **Assembling a comparable set.** Photograph diagrams from printed chemistry books with a phone
 or camera, crop each to roughly one diagram, convert to grayscale and even out the contrast,
 sort them into the two class folders using the label definition above, and aim for a similar

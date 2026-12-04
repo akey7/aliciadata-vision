@@ -404,21 +404,38 @@ splitting.
 
 ---
 
-## 5. Photo data pipeline (planned)
+## 5. Photo data pipeline (implemented)
 
-The photo loader walks `data/textbook_photos/` and builds an in-memory pandas DataFrame with
-at least `image_id`, `file_path`, `label`, and `class_name`. `image_id` is the path relative
-to `data/textbook_photos/`. No manifest file is written to `data/`.
+`aliciadata_vision.data.photos.index_photos` walks `data/textbook_photos/` and builds an
+in-memory pandas DataFrame:
+- columns `image_id`, `file_path`, `label`, `class_name`, `sha256`;
+- `image_id` is the path relative to `data/textbook_photos/`, with `/` separators.
 
-Validation (the loader fails loudly on any violation):
+No manifest file is written to `data/`. The class mapping, accepted extensions, and the list
+of source books are in `configs/photos/textbook.yaml` (`PhotoSetConfig`).
 
-- Class folders must match `<int>_<class_name>` and map to a label in the config. Class
-  folder names are taken from config, not hard-coded.
+Validation. The loader checks everything, then raises one error that lists every problem:
+
+- Class folders must be named `<label>_<class name>` exactly as in the config. Unknown
+  labels, misspelled names, and folders that don't follow the pattern are errors, and so is
+  a configured class with no folder or with no photos. Folder names come from the config,
+  not from the code.
 - Labels come **only** from the folder, never the filename. (`benzene_ring` is a substring of
   `non_benzene_ring`, so filename matching would mislabel photos.)
-- No images outside class folders, no nested subfolders, no duplicate image IDs.
-- Only configured image extensions (case-insensitive); hidden files are ignored.
+- These are errors too:
+  - files outside a class folder;
+  - nested subfolders;
+  - image IDs that differ only in letter case;
+  - files with an extension that isn't configured. Extensions are matched case-insensitively.
+    An unsupported file stops the run rather than being skipped silently, so a photo can't
+    go missing unnoticed.
+- **Identical files** (same SHA-256) are reported. If the same photo sits in both class
+  folders, the human decides which label is right; the loader never chooses.
+- Hidden files (names starting with `.`) and `Thumbs.db` / `desktop.ini` are ignored.
 - A class-balance report is logged.
+
+`aliciadata_vision.data.datasets.PhotoDataset` wraps the index for PyTorch. It uses the same
+`Preprocessor` as the synthetic images.
 
 Photos carry no per-photo metadata beyond the label. The textbook sources are one list for
 the whole set, kept in the docs and shown in the review sheet header.
@@ -431,16 +448,43 @@ results.
 
 ---
 
-## 6. Shared preprocessing (planned)
+## 6. Shared preprocessing (implemented)
 
-Synthetic and photo images go through the same deterministic, config-driven steps at
-inference:
+Synthetic and photo images go through the same deterministic, config-driven steps
+(`aliciadata_vision.data.preprocess.Preprocessor`, settings in
+`configs/preprocess/default.yaml`):
 
-1. EXIF orientation fix (`PIL.ImageOps.exif_transpose`)
-2. Grayscale conversion
-3. Optional contrast normalization or binarization
-4. Aspect-preserving resize with padding
-5. Grayscale → 3 channels and backbone-specific normalization for pretrained models
+1. **EXIF orientation fix** (`PIL.ImageOps.exif_transpose`).
+2. **Grayscale conversion.** Transparent pixels are put on white first, so they read as
+   paper.
+3. **Contrast step:** `none` (the default), `autocontrast`, or `binarize` (at a fixed gray
+   level or Otsu's threshold). The default is `none` because the photos were already
+   contrast-adjusted by hand (below) and the renders are black on white. The other two are
+   options for declared conditions, not defaults.
+4. **Aspect-preserving resize and padding.** The longer side is scaled to `image_size`
+   (224 by default, the ImageNet backbones' size) with bicubic resampling. The image is then
+   centered on a white square. Bicubic averages source pixels when shrinking, so thin bond
+   lines fade rather than vanish. The transform (scale and offset) is returned with each
+   image, so ring regions stay aligned (`ResizeInfo`, `plan_resize`).
+5. **Tensor conversion.** Shape `(C, H, W)`, float32, values in [0, 1] (0 = ink, 1 =
+   paper). For the pretrained backbones (the default), the gray channel is copied to 3
+   channels and normalized with the ImageNet mean and standard deviation.
+   `channels: 1, normalize: none` is for models built for grayscale.
+
+Training-time augmentation is not part of this path. It is passed to the `Preprocessor`
+separately and runs on the grayscale image between steps 2 and 3, so evaluation never
+applies it.
+
+**Datasets.** `aliciadata_vision.data.datasets` has two:
+- `SyntheticImageDataset` reads one split of `image_metadata.csv` and keeps that table for
+  slicing results later. Loading the **test split requires `allow_test=True`**, so training
+  and tuning code cannot load it by accident.
+- `PhotoDataset` wraps the photo index.
+
+Both return `(image, label)`.
+
+**Device.** `aliciadata_vision.utils.device.get_device` picks CUDA, then MPS, then CPU. A
+device that is requested by name but not available is an error, not a silent fallback.
 
 Any photo-only step (such as cropping or deskewing) is a documented, config-gated option and
 is reported as part of the method.
@@ -541,8 +585,18 @@ belong to training-time degradation, not to rendering.
 
 ## 7. Models (planned)
 
-- **Baselines:** majority/stratified dummy classifier; logistic regression or gradient
-  boosting on HOG or downsampled pixels; a small CNN trained from scratch.
+- **Baselines (decided 2026-12-04):**
+  1. a dummy classifier (majority class and stratified);
+  2. logistic regression on downsampled pixels;
+  3. logistic regression on HOG features (scikit-image);
+  4. scikit-learn's `HistGradientBoostingClassifier` on HOG features;
+  5. a small CNN trained from scratch.
+
+  Every baseline sees only the preprocessed image pixels, the same input as the CNNs. They
+  have to be scorable on the photos, which have no metadata. The baselines are tuned on
+  validation data only, then scored on the synthetic test set and the photos.
+  XGBoost/LightGBM were not chosen: they would duplicate gradient boosting that is already
+  installed and add a dependency.
 - **Pretrained backbones** from `torchvision.models` (e.g. ResNet-18/50, EfficientNet,
   ConvNeXt-Tiny), each under four regimes: frozen feature extractor + linear head, partial
   fine-tuning, full fine-tuning, and random initialization.

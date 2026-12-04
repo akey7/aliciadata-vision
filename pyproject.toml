@@ -17,6 +17,7 @@ dependencies = [
     "pydantic>=2.14.4",
     "pyyaml>=6.0.4",
     "rdkit>=2026.9.3",
+    "scikit-image>=0.25",
     "scikit-learn>=1.9.1",
     "torch>=2.14,<2.15",
     "torchvision>=0.29,<0.30",
