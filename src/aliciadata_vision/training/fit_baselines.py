@@ -73,38 +73,44 @@ IntArray = npt.NDArray[np.int64]
 
 
 def compute_features(
-    frame: pd.DataFrame,
-    folder: Path,
+    paths: Sequence[Path],
     preprocessor: Preprocessor,
     configs: Sequence[FeatureConfig],
 ) -> dict[FeatureConfig, FloatArray]:
     """Preprocess each image once and compute every requested feature setting.
 
+    Used for fitting (synthetic train and validation) and, with the same preprocessing,
+    for evaluation (synthetic test and photos).
+
     Args:
-        frame: Image metadata rows (``file_path`` relative to ``folder``).
-        folder: The rendered dataset folder.
+        paths: Image files.
         preprocessor: The shared preprocessing.
         configs: Distinct feature settings.
 
     Returns:
-        Feature setting -> array of shape ``(len(frame), n_features)``.
+        Feature setting -> array of shape ``(len(paths), n_features)``.
     """
     rows: dict[FeatureConfig, list[FloatArray]] = {config: [] for config in configs}
-    for count, file_path in enumerate(frame["file_path"], start=1):
-        image, _ = preprocessor.prepare(folder / str(file_path))
+    for count, path in enumerate(paths, start=1):
+        image, _ = preprocessor.prepare(path)
         for config in configs:
             rows[config].append(extract_features(image, config))
         if count % LOG_EVERY == 0:
-            logger.info("  features: %d / %d images", count, len(frame))
+            logger.info("  features: %d / %d images", count, len(paths))
     return {
         config: np.stack(values) if values else np.zeros((0, 0), dtype=np.float32)
         for config, values in rows.items()
     }
 
 
-def _inputs(
+def _paths(frame: pd.DataFrame, folder: Path) -> list[Path]:
+    return [folder / str(file_path) for file_path in frame["file_path"]]
+
+
+def baseline_inputs(
     spec: BaselineSpec, features: dict[FeatureConfig, FloatArray], n_rows: int
 ) -> FloatArray:
+    """The input matrix for ``spec``: its features, or a dummy column for ``dummy``."""
     if spec.features is None:  # dummy: ignores its input
         return np.zeros((n_rows, 1), dtype=np.float32)
     return features[spec.features]
@@ -248,9 +254,9 @@ def run(
     logger.info(
         "Computing %d feature setting(s) for %d train images", len(feature_configs), len(fit)
     )
-    fit_features = compute_features(fit, folder, preprocessor, feature_configs)
+    fit_features = compute_features(_paths(fit, folder), preprocessor, feature_configs)
     logger.info("Computing features for %d validation images", len(ev))
-    eval_features = compute_features(ev, folder, preprocessor, feature_configs)
+    eval_features = compute_features(_paths(ev, folder), preprocessor, feature_configs)
 
     score_rows: list[dict[str, Any]] = []
     prediction_frames: list[pd.DataFrame] = []
@@ -259,9 +265,9 @@ def run(
         logger.info("Baseline %s (%s)", spec.name, spec.model)
         rows, best, model, proba, pred = fit_baseline(
             spec,
-            _inputs(spec, fit_features, len(fit)),
+            baseline_inputs(spec, fit_features, len(fit)),
             y_fit,
-            _inputs(spec, eval_features, len(ev)),
+            baseline_inputs(spec, eval_features, len(ev)),
             y_eval,
             config.seed,
         )

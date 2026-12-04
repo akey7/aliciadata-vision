@@ -794,6 +794,65 @@ letter in this hexagon": a model could learn "any heterocycle → negative". Tha
 at evaluation by reporting positives with and without ring heteroatoms separately
 (section 4, step 6, evaluation rules).
 
+### Evaluation of frozen models (implemented for the classical baselines)
+
+`aliciadata_vision.evaluation.metrics` holds the metric functions, and
+`aliciadata_vision.evaluation.evaluate` scores frozen models **once** on the synthetic test
+split and the textbook photos. It is the only code that reads the test split. It makes no
+choices:
+
+- **Threshold:** fixed at 0.5 (a probability of exactly 0.5 counts as class 1). It is never
+  tuned on the test split or the photos.
+- **Nothing is refitted.** The models come from stage B (`output/baselines/<name>/models/`)
+  and were selected on validation data. Before scoring, the script checks that they were
+  fitted on the same dataset and the same `image_metadata.csv` (by SHA-256), that each
+  model file matches the config's spec, and that all models used one preprocessing. Images
+  are preprocessed with that preprocessing, the same steps for renders and photos.
+- **Every model is reported.** Each evaluation's photo results are also appended to
+  `output/evaluation/photo_evaluations.csv`, so the number of variants ever scored on the
+  photos stays visible (section 2 of CLAUDE.md: no silent test-set selection).
+
+Metrics per model, dataset and slice: balanced accuracy (primary), accuracy, ROC-AUC,
+PR-AUC, F1, MCC, expected calibration error (10 equal-width confidence bins over [0.5, 1],
+where confidence is the probability of the predicted class), and the confusion counts.
+Balanced accuracy and ROC-AUC carry 95% percentile-bootstrap CIs (2,000 resamples by
+default):
+
+| Dataset | Bootstrap unit | Why |
+|---|---|---|
+| synthetic test | molecule (`source_id`): all renders of a molecule move together | renders of one molecule are not independent |
+| photos | single photo | there is no per-photo grouping information (no book or page) |
+
+**Slices of the test split** (from the image metadata): `all`; each `aromatic_style`
+(`kekule`, `circle`); negatives with and without an aromatic ring (`has_aromatic_ring`);
+positives with and without ring heteroatoms (`n_ring_heteroatoms > 0`, computed from the
+SMILES as in the cue baselines). A slice with one class reports that class's recall as its
+balanced accuracy, and its rank metrics are empty. The photos have one slice, `all`.
+
+**Comparisons** (same images, all pairs of models, per dataset): exact McNemar test on
+per-image correctness, and a paired bootstrap of the balanced-accuracy difference, using
+the same resamples for both models. P-values are Holm-adjusted within each dataset. For
+the baselines no primary comparison is declared, so all comparisons are exploratory.
+
+**Synthetic-to-real gap:** test balanced accuracy minus photo balanced accuracy for each
+model. Its CI pairs independent resamples of the two sets.
+
+Outputs (`output/evaluation/<experiment name>/`):
+
+| File | Content |
+|---|---|
+| `predictions_test.csv` | one row per model and test image: probability, prediction, correctness, and the slice columns (`aromatic_style`, `has_aromatic_ring`, ring/non-ring heteroatoms, `heavy_atoms`) for later slicing |
+| `predictions_photos.csv` | one row per model and photo: `run_id`, `model`, `image_id`, `file_path`, true label, class name, probability, prediction, correctness (the input to the human review, section 10) |
+| `metrics.csv` | one row per model, dataset and slice |
+| `comparisons.csv` | pairwise tests, raw and Holm-adjusted |
+| `calibration.csv` | reliability-diagram rows (bin, count, mean confidence, accuracy) |
+| `gap.csv` | the synthetic-to-real gap per model, with its CI |
+| `photo_index.csv` | the photo index used (IDs, paths, labels, SHA-256) |
+| `summary.json` | provenance: dataset and data version, metadata hash, photo sources and class balance, threshold, bootstrap settings, seed, git commit, environment, configs |
+
+The scoring is split from the metrics: `evaluate_scores` takes per-image probabilities, so
+the CNNs (stage D) reuse the same tables by supplying their own probabilities.
+
 ### General
 
 - **Metrics:** balanced accuracy (primary unless a config says otherwise), ROC-AUC, PR-AUC,
