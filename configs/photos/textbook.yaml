@@ -1,0 +1,19 @@
+# The textbook-photo set: held-out, real-world evaluation only. Never used for training,
+# model selection, early stopping, or tuning (CLAUDE.md, section 2).
+# Schema: aliciadata_vision.data.photos.PhotoSetConfig.
+# See docs/INSTALLATION_AND_EXECUTION.md (textbook photographs) for the layout.
+
+name: textbook_photos
+# Relative to the data/ root.
+root: textbook_photos
+# Label -> class name; each class is the folder "<label>_<class name>". Labels come from the
+# folder only, never from file names.
+classes:
+  0: non_benzene_ring
+  1: benzene_ring
+extensions: [.jpg, .jpeg, .png]
+ignored_names: [Thumbs.db, desktop.ini]
+# One list for the whole set; there is no per-photo source.
+sources:
+  - "John McMurry, Organic Chemistry, 6th edition (2003)"
+  - "Susan McMurry and John E. McMurry, Study Guide and Solutions Manual for Organic Chemistry, 6th edition (2003)"

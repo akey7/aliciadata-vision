@@ -335,6 +335,25 @@ diagrams in general.
   photo's label is the class folder it was sorted into. One person labeled the set, and no
   second, independent labeling was done.
 
+**Checking the folder.** This command indexes the photos with the rules above and logs the
+count per class. It reads only and writes nothing:
+
+```bash
+uv run python -m aliciadata_vision.data.photos --config configs/photos/textbook.yaml
+```
+
+If anything breaks a rule, it stops with one message that lists every problem:
+- unknown or missing class folders;
+- stray or nested files;
+- unsupported extensions;
+- identical photos (same file contents) in two places.
+
+Identical photos are only reported. Deciding which copy and label are right is up to you.
+
+The check passed on 2026-12-04 with **396 photos**: 198 in `0_non_benzene_ring` and 198
+in `1_benzene_ring`, so the classes are exactly balanced. It found no layout problems and
+no identical files.
+
 **Assembling a comparable set.** Photograph diagrams from printed chemistry books with a phone
 or camera, crop each to roughly one diagram, convert to grayscale and even out the contrast,
 sort them into the two class folders using the label definition above, and aim for a similar
@@ -372,10 +391,55 @@ baseline) and `cue_baselines.json` (the pre-declared primary result, all results
 provenance). It refuses to replace earlier results unless you add `--overwrite`;
 `--n-bootstrap` sets the bootstrap replicates (default 1000).
 
+### Classical baselines
+
+Fits the dummy, logistic-regression, and gradient-boosting baselines on the synthetic
+train split. Each one's hyperparameters are chosen on validation (see
+[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#7-models-planned), section 7). Needs the
+rendered dataset named by the experiment config's `data_config`:
+
 ```bash
-# Placeholders: commands and config paths will be confirmed when the code exists.
+uv run python -m aliciadata_vision.training.fit_baselines --config configs/experiment/baselines.yaml
+```
+
+It writes `output/baselines/<experiment name>/`:
+- `grid_scores.csv`: validation scores of every grid point;
+- `val_predictions.csv`: the selected models' validation predictions;
+- `models/`: the fitted models;
+- `summary.json`: the selections and provenance.
+
+It never reads the test split or the photos; those are scored later by the evaluation
+script. It refuses to replace earlier results unless you add `--overwrite`. Preprocessing
+and HOG over about 9,500 images take a few minutes on CPU, and gradient boosting on 6,084
+HOG features takes several more.
+
+### Evaluating the baselines on the test split and the photos
+
+Run this once, after the baselines are fitted. It scores the frozen models on the
+synthetic test split and the textbook photos (see
+[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#9-evaluation-planned), section 9):
+
+```bash
+uv run python -m aliciadata_vision.evaluation.evaluate --experiment configs/experiment/baselines.yaml --photos configs/photos/textbook.yaml
+```
+
+It writes `output/evaluation/<experiment name>/`:
+- `predictions_test.csv` and `predictions_photos.csv`: per-image predictions;
+- `metrics.csv`: metrics with 95% bootstrap CIs, per model and slice;
+- `comparisons.csv`: pairwise McNemar and paired-bootstrap tests;
+- `calibration.csv`;
+- `gap.csv`: the synthetic-to-real gap;
+- `photo_index.csv`;
+- `summary.json`.
+
+It also appends one row per model to `output/evaluation/photo_evaluations.csv`, a log of
+every photo evaluation. It refuses to replace earlier results unless you add
+`--overwrite`. `--n-bootstrap` sets the resamples (default 2000). It stops if the image
+metadata changed after the baselines were fitted; refit them first in that case.
+
+```bash
+# Placeholder: the CNN training command will be confirmed when the code exists.
 uv run python -m aliciadata_vision.training.train --config configs/experiment/<name>.yaml
-uv run python -m aliciadata_vision.evaluation.evaluate --config configs/experiment/<name>.yaml
 ```
 
 <!-- TODO: list the experiment configs (baselines, transfer learning, learning curves, robustness, interpretability, photo case study) once they exist. -->

@@ -13,6 +13,7 @@ PACKAGES: tuple[str, ...] = (
     "numpy",
     "pandas",
     "scikit-learn",
+    "scikit-image",
     "rdkit",
     "pillow",
     "torch",

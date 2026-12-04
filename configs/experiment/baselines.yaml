@@ -1,0 +1,41 @@
+# Classical baselines (stage B), decided 2026-12-04 (docs/SYSTEM_ARCHITECTURE.md, section 7).
+# Fitted on the synthetic train split; hyperparameters chosen on the validation split by
+# balanced accuracy. The test split and the textbook photos are not used here; they are
+# scored later, once, by the evaluation script.
+# Schema: aliciadata_vision.training.config.BaselineExperimentConfig.
+
+name: baselines_chebi_v2
+seed: 20261204
+# Paths relative to the project root.
+data_config: configs/data/default.yaml
+preprocess_config: configs/preprocess/default.yaml
+selection_metric: balanced_accuracy
+
+# Grids list simpler / more regularized settings first: ties go to the earlier point.
+baselines:
+  - name: dummy_most_frequent
+    model: dummy
+    grid: {strategy: [most_frequent]}
+  # A stratified (random-guess) dummy was dropped on 2026-12-04: one fixed random draw is a
+  # poor chance reference. The spread of random guessing is reported analytically instead
+  # (docs/SYSTEM_ARCHITECTURE.md, section 9).
+
+  # 32 x 32 box-averaged pixels (1,024 features).
+  - name: logreg_pixels
+    model: logistic_regression
+    features: {kind: pixels, pixels_size: 32}
+    grid: {C: [0.001, 0.01, 0.1, 1.0]}
+
+  # HOG on the 224 px image: 9 directions, 16 px cells, 2 x 2 blocks (6,084 features).
+  - name: logreg_hog
+    model: logistic_regression
+    features: {kind: hog, hog_orientations: 9, hog_pixels_per_cell: 16, hog_cells_per_block: 2}
+    grid: {C: [0.001, 0.01, 0.1, 1.0]}
+
+  - name: hgb_hog
+    model: hist_gradient_boosting
+    features: {kind: hog, hog_orientations: 9, hog_pixels_per_cell: 16, hog_cells_per_block: 2}
+    grid:
+      learning_rate: [0.05, 0.1]
+      max_iter: [300]
+      max_leaf_nodes: [15, 31]

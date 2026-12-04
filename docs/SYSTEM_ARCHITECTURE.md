@@ -366,6 +366,36 @@ Every decided case gets a unit test.
    to one exact split), style counts per split and class, and per-class statistics used to
    check confounds (section 15).
 
+   **Data version 2 render (`chebi_v2`, render version 2).**
+   - **Images:** 11,200 of 5,600 molecules: 7,840 train, 1,680 validation, 1,680 test.
+     Every split and class has exactly as many Kekulé as circle images.
+   - **Checks:** no render failures, and all split-inheritance checks are zero.
+   - **Logged as expected:** 205 aromatic bonds in no fully aromatic ring were not circled,
+     and 22 molecules' InChIKey stereo layers changed when stereo was stripped.
+   - **The dataset is frozen:** any later change to sampling, splitting, or rendering gets
+     a new version and config name.
+
+   **Visual spot check (2026-12-04).** 13 images of 8 molecules, from train and validation
+   only. The test split was not looked at. The images were chosen by a fixed rule, not by
+   hand: the first non-test rows at lines 1,001, 3,001, 5,001, 7,001, 9,001, and 11,001
+   of `image_metadata.csv`, plus each molecule's other render where it was the next row.
+   - **No errors found:** each drawing matched its SMILES, and its depiction style
+     matched the metadata. In circle style, aromatic rings (including heteroaromatic ones
+     such as imidazole) had plain single bonds plus a circle, while exocyclic double bonds
+     stayed. The randomization families (fonts, explicit methyls, comic mode, rotation and
+     mirroring, line width, margins) were visible. Text stayed upright in rotated
+     molecules, labels were black, and nothing was clipped.
+   - **Two gaps from printed diagrams were noted (not errors):**
+     - *Large molecules are drawn small.* With bonds of about 16–22 px, atom labels are
+       only about 6–8 px tall and partly hard to read at 256 px. Bond length alone does
+       not predict the class (section 9).
+     - *Labels collide in crowded groups.* In a phosphate chain (ethyl-UTP), neighbouring
+       `O` and `OH` labels touched. That is RDKit's layout, and printed diagrams are
+       usually cleaner. It affects only densely substituted molecules.
+   - **Limits:** 13 of 11,200 images, viewed at 256 px. In the smallest rings, circles
+     could not be confirmed by eye; there the check relied on the drawing code and the
+     per-image circle counts, which agree.
+
 Generation is deterministic given its config and seed. Each dataset also records its data
 version, the SMARTS query, the RDKit version, and a log of excluded molecules with reasons
 (parse/sanitize failure, radical) and the aromaticity-audit disagreements. Rendering has its
@@ -374,21 +404,38 @@ splitting.
 
 ---
 
-## 5. Photo data pipeline (planned)
+## 5. Photo data pipeline (implemented)
 
-The photo loader walks `data/textbook_photos/` and builds an in-memory pandas DataFrame with
-at least `image_id`, `file_path`, `label`, and `class_name`. `image_id` is the path relative
-to `data/textbook_photos/`. No manifest file is written to `data/`.
+`aliciadata_vision.data.photos.index_photos` walks `data/textbook_photos/` and builds an
+in-memory pandas DataFrame:
+- columns `image_id`, `file_path`, `label`, `class_name`, `sha256`;
+- `image_id` is the path relative to `data/textbook_photos/`, with `/` separators.
 
-Validation (the loader fails loudly on any violation):
+No manifest file is written to `data/`. The class mapping, accepted extensions, and the list
+of source books are in `configs/photos/textbook.yaml` (`PhotoSetConfig`).
 
-- Class folders must match `<int>_<class_name>` and map to a label in the config. Class
-  folder names are taken from config, not hard-coded.
+Validation. The loader checks everything, then raises one error that lists every problem:
+
+- Class folders must be named `<label>_<class name>` exactly as in the config. Unknown
+  labels, misspelled names, and folders that don't follow the pattern are errors, and so is
+  a configured class with no folder or with no photos. Folder names come from the config,
+  not from the code.
 - Labels come **only** from the folder, never the filename. (`benzene_ring` is a substring of
   `non_benzene_ring`, so filename matching would mislabel photos.)
-- No images outside class folders, no nested subfolders, no duplicate image IDs.
-- Only configured image extensions (case-insensitive); hidden files are ignored.
+- These are errors too:
+  - files outside a class folder;
+  - nested subfolders;
+  - image IDs that differ only in letter case;
+  - files with an extension that isn't configured. Extensions are matched case-insensitively.
+    An unsupported file stops the run rather than being skipped silently, so a photo can't
+    go missing unnoticed.
+- **Identical files** (same SHA-256) are reported. If the same photo sits in both class
+  folders, the human decides which label is right; the loader never chooses.
+- Hidden files (names starting with `.`) and `Thumbs.db` / `desktop.ini` are ignored.
 - A class-balance report is logged.
+
+`aliciadata_vision.data.datasets.PhotoDataset` wraps the index for PyTorch. It uses the same
+`Preprocessor` as the synthetic images.
 
 Photos carry no per-photo metadata beyond the label. The textbook sources are one list for
 the whole set, kept in the docs and shown in the review sheet header.
@@ -401,16 +448,43 @@ results.
 
 ---
 
-## 6. Shared preprocessing (planned)
+## 6. Shared preprocessing (implemented)
 
-Synthetic and photo images go through the same deterministic, config-driven steps at
-inference:
+Synthetic and photo images go through the same deterministic, config-driven steps
+(`aliciadata_vision.data.preprocess.Preprocessor`, settings in
+`configs/preprocess/default.yaml`):
 
-1. EXIF orientation fix (`PIL.ImageOps.exif_transpose`)
-2. Grayscale conversion
-3. Optional contrast normalization or binarization
-4. Aspect-preserving resize with padding
-5. Grayscale → 3 channels and backbone-specific normalization for pretrained models
+1. **EXIF orientation fix** (`PIL.ImageOps.exif_transpose`).
+2. **Grayscale conversion.** Transparent pixels are put on white first, so they read as
+   paper.
+3. **Contrast step:** `none` (the default), `autocontrast`, or `binarize` (at a fixed gray
+   level or Otsu's threshold). The default is `none` because the photos were already
+   contrast-adjusted by hand (below) and the renders are black on white. The other two are
+   options for declared conditions, not defaults.
+4. **Aspect-preserving resize and padding.** The longer side is scaled to `image_size`
+   (224 by default, the ImageNet backbones' size) with bicubic resampling. The image is then
+   centered on a white square. Bicubic averages source pixels when shrinking, so thin bond
+   lines fade rather than vanish. The transform (scale and offset) is returned with each
+   image, so ring regions stay aligned (`ResizeInfo`, `plan_resize`).
+5. **Tensor conversion.** Shape `(C, H, W)`, float32, values in [0, 1] (0 = ink, 1 =
+   paper). For the pretrained backbones (the default), the gray channel is copied to 3
+   channels and normalized with the ImageNet mean and standard deviation.
+   `channels: 1, normalize: none` is for models built for grayscale.
+
+Training-time augmentation is not part of this path. It is passed to the `Preprocessor`
+separately and runs on the grayscale image between steps 2 and 3, so evaluation never
+applies it.
+
+**Datasets.** `aliciadata_vision.data.datasets` has two:
+- `SyntheticImageDataset` reads one split of `image_metadata.csv` and keeps that table for
+  slicing results later. Loading the **test split requires `allow_test=True`**, so training
+  and tuning code cannot load it by accident.
+- `PhotoDataset` wraps the photo index.
+
+Both return `(image, label)`.
+
+**Device.** `aliciadata_vision.utils.device.get_device` picks CUDA, then MPS, then CPU. A
+device that is requested by name but not available is an error, not a silent fallback.
 
 Any photo-only step (such as cropping or deskewing) is a documented, config-gated option and
 is reported as part of the method.
@@ -511,11 +585,79 @@ belong to training-time degradation, not to rendering.
 
 ## 7. Models (planned)
 
-- **Baselines:** majority/stratified dummy classifier; logistic regression or gradient
-  boosting on HOG or downsampled pixels; a small CNN trained from scratch.
-- **Pretrained backbones** from `torchvision.models` (e.g. ResNet-18/50, EfficientNet,
-  ConvNeXt-Tiny), each under four regimes: frozen feature extractor + linear head, partial
-  fine-tuning, full fine-tuning, and random initialization.
+- **Baselines (decided 2026-12-04):**
+  1. a dummy classifier that always predicts the majority class (a stratified,
+     random-guess dummy was dropped on 2026-12-04; see section 9, "Baseline evaluation
+     results");
+  2. logistic regression on downsampled pixels;
+  3. logistic regression on HOG features (scikit-image);
+  4. scikit-learn's `HistGradientBoostingClassifier` on HOG features;
+  5. a small CNN trained from scratch.
+
+  Every baseline sees only the preprocessed image pixels, the same input as the CNNs. They
+  have to be scorable on the photos, which have no metadata. The baselines are tuned on
+  validation data only, then scored on the synthetic test set and the photos.
+  XGBoost/LightGBM were not chosen: they would duplicate gradient boosting that is already
+  installed and add a dependency.
+
+  **Implementation (baselines 1–4).** Defined in `configs/experiment/baselines.yaml`
+  (`BaselineExperimentConfig`), built by `aliciadata_vision.models.baselines`, and fitted by
+  `aliciadata_vision.training.fit_baselines`.
+  - **Features** (`aliciadata_vision.models.features`) are computed from the shared
+    preprocessing's 224 px grayscale image:
+    - `pixels`: box-averaged to 32 × 32, values in [0, 1];
+    - `hog`: scikit-image HOG with 9 orientations, 16 px cells, and 2 × 2 blocks with
+      L2-Hys normalization, giving 6,084 features. At 224 px a bond is about 24 px long,
+      so one cell holds about one bond.
+
+    Both depend on position or orientation, and the renders are rotated by up to 360°. So
+    these baselines are expected to do poorly, which shows how much the task needs a model
+    that is invariant to rotation and position.
+  - **Models:**
+    - the dummy classifier, always predicting the majority class (the code also supports
+      the `stratified` strategy, which is no longer in the config);
+    - logistic regression on standardized features, L2 penalty;
+    - `HistGradientBoostingClassifier` with early stopping off, since early stopping would
+      take its own validation set out of the training data.
+  - **Selection:** every point of a small grid (`C` for logistic regression; learning rate
+    and leaf count for boosting) is fitted on train and scored on validation. The best by
+    validation balanced accuracy is kept, and ties go to the simpler or more regularized
+    setting listed first. The fitted model is the one trained on train only; it is not
+    refitted on train + validation, so validation scores stay honest.
+  - **Never read:** the test split and the photos.
+  - **Seeds:** logistic regression and boosting (without subsampling) are deterministic
+    given the data. The seed is kept for models that use randomness (it affected only the
+    stratified dummy, since dropped).
+  - **Outputs** in `output/baselines/<experiment>/`:
+    - `grid_scores.csv`;
+    - `val_predictions.csv`;
+    - `models/<baseline>.pkl` (the fitted model with its spec and preprocessing settings);
+    - `summary.json` (the selections, resolved configs, metadata hash, seed, git commit, and
+      environment).
+
+  **First fit (`baselines_chebi_v2`, 2026-12-04): validation scores of the selected
+  settings.** These are selection scores, which are slightly optimistic because each
+  baseline's best grid point was picked on these same images. Final numbers come from the
+  test-set and photo evaluation.
+
+  | Baseline | Selected | Val balanced accuracy | Val ROC-AUC |
+  |---|---|---|---|
+  | dummy, majority class | — | 0.500 | 0.500 |
+  | dummy, stratified (dropped afterwards) | — | 0.507 | 0.507 |
+  | logistic regression, pixels | C = 0.001 | 0.544 | 0.549 |
+  | logistic regression, HOG | C = 0.01 | 0.566 | 0.577 |
+  | gradient boosting, HOG | learning rate 0.05, 31 leaves | 0.591 | 0.626 |
+
+  All four are close to chance, as expected for features that depend on position and
+  orientation. Every one picked one of the most regularized settings in its grid. The HOG
+  models' 0.57–0.59 is about what the atom-label count alone scored in the cue baselines
+  (0.577, section 9). So they may be picking up label text rather than the ring. This is an
+  unconfirmed hypothesis. The test-split and photo results are in section 9 ("Baseline
+  evaluation results").
+
+- **Transfer learning:** ImageNet-pretrained backbones from `torchvision.models` (e.g.
+  ResNet-18/50, EfficientNet, ConvNeXt-Tiny), each under four regimes: frozen feature
+  extractor + linear head, partial fine-tuning, full fine-tuning, and random initialization.
 
 ---
 
@@ -657,6 +799,134 @@ should use. At the molecule level, though, "a heteroatom in some ring" is coarse
 letter in this hexagon": a model could learn "any heterocycle → negative". That is checked
 at evaluation by reporting positives with and without ring heteroatoms separately
 (section 4, step 6, evaluation rules).
+
+### Evaluation of frozen models (implemented for the classical baselines)
+
+`aliciadata_vision.evaluation.metrics` holds the metric functions, and
+`aliciadata_vision.evaluation.evaluate` scores frozen models **once** on the synthetic test
+split and the textbook photos. It is the only code that reads the test split. It makes no
+choices:
+
+- **Threshold:** fixed at 0.5 (a probability of exactly 0.5 counts as class 1). It is never
+  tuned on the test split or the photos.
+- **Nothing is refitted.** The models come from stage B (`output/baselines/<name>/models/`)
+  and were selected on validation data. Before scoring, the script checks that they were
+  fitted on the same dataset and the same `image_metadata.csv` (by SHA-256), that each
+  model file matches the config's spec, and that all models used one preprocessing. Images
+  are preprocessed with that preprocessing, the same steps for renders and photos.
+- **Every model is reported.** Each evaluation's photo results are also appended to
+  `output/evaluation/photo_evaluations.csv`, so the number of variants ever scored on the
+  photos stays visible (section 2 of CLAUDE.md: no silent test-set selection).
+
+Metrics per model, dataset and slice: balanced accuracy (primary), accuracy, ROC-AUC,
+PR-AUC, F1, MCC, expected calibration error (10 equal-width confidence bins over [0.5, 1],
+where confidence is the probability of the predicted class), and the confusion counts.
+Balanced accuracy and ROC-AUC carry 95% percentile-bootstrap CIs (2,000 resamples by
+default):
+
+| Dataset | Bootstrap unit | Why |
+|---|---|---|
+| synthetic test | molecule (`source_id`): all renders of a molecule move together | renders of one molecule are not independent |
+| photos | single photo | there is no per-photo grouping information (no book or page) |
+
+**Slices of the test split** (from the image metadata): `all`; each `aromatic_style`
+(`kekule`, `circle`); negatives with and without an aromatic ring (`has_aromatic_ring`);
+positives with and without ring heteroatoms (`n_ring_heteroatoms > 0`, computed from the
+SMILES as in the cue baselines). A slice with one class reports that class's recall as its
+balanced accuracy, and its rank metrics are empty. The photos have one slice, `all`.
+
+**Comparisons** (same images, all pairs of models, per dataset): exact McNemar test on
+per-image correctness, and a paired bootstrap of the balanced-accuracy difference, using
+the same resamples for both models. P-values are Holm-adjusted within each dataset. For
+the baselines no primary comparison is declared, so all comparisons are exploratory.
+
+**Synthetic-to-real gap:** test balanced accuracy minus photo balanced accuracy for each
+model. Its CI pairs independent resamples of the two sets.
+
+Outputs (`output/evaluation/<experiment name>/`):
+
+| File | Content |
+|---|---|
+| `predictions_test.csv` | one row per model and test image: probability, prediction, correctness, and the slice columns (`aromatic_style`, `has_aromatic_ring`, ring/non-ring heteroatoms, `heavy_atoms`) for later slicing |
+| `predictions_photos.csv` | one row per model and photo: `run_id`, `model`, `image_id`, `file_path`, true label, class name, probability, prediction, correctness (the input to the human review, section 10) |
+| `metrics.csv` | one row per model, dataset and slice |
+| `comparisons.csv` | pairwise tests, raw and Holm-adjusted |
+| `calibration.csv` | reliability-diagram rows (bin, count, mean confidence, accuracy) |
+| `gap.csv` | the synthetic-to-real gap per model, with its CI |
+| `photo_index.csv` | the photo index used (IDs, paths, labels, SHA-256) |
+| `summary.json` | provenance: dataset and data version, metadata hash, photo sources and class balance, threshold, bootstrap settings, seed, git commit, environment, configs |
+
+The scoring is split from the metrics: `evaluate_scores` takes per-image probabilities, so
+the CNNs (stage D) reuse the same tables by supplying their own probabilities.
+
+### Baseline evaluation results (`baselines_chebi_v2`, 2026-12-04)
+
+The baselines selected in section 7 were scored once. There were 1,680 test images
+(840 molecules, 840 per class) and 396 photos (198 per class). Threshold 0.5, 2,000 bootstrap
+resamples, 95% CIs. The numbers come from the human's run
+(`output/evaluation/baselines_chebi_v2/`).
+
+| Baseline | Val BA | Test BA (CI) | Test ROC-AUC | Photo BA (CI) | Photo ROC-AUC (CI) | Gap (CI) |
+|---|---|---|---|---|---|---|
+| dummy, majority class | 0.500 | 0.500 | 0.500 | 0.500 | 0.500 | 0.000 |
+| dummy, stratified (dropped afterwards) | 0.507 | 0.455 (0.431–0.477) | 0.455 | 0.513 (0.462–0.560) | 0.513 | −0.058 (−0.112 to −0.001) |
+| logistic regression, pixels | 0.544 | 0.539 (0.515–0.564) | 0.549 | 0.515 (0.505–0.529) | 0.537 (0.509–0.565) | 0.024 (−0.004 to 0.050) |
+| logistic regression, HOG | 0.566 | 0.570 (0.546–0.594) | 0.599 | 0.508 (0.495–0.521) | 0.515 (0.458–0.571) | 0.063 (0.034–0.091) |
+| gradient boosting, HOG | 0.591 | 0.588 (0.564–0.613) | 0.627 | 0.556 (0.509–0.597) | 0.560 (0.503–0.614) | 0.032 (−0.018 to 0.084) |
+
+BA = balanced accuracy. Gap = test BA − photo BA.
+
+What the results show:
+
+- **Selection did not overfit validation.** Test scores are within 0.01 of the validation
+  scores. On the test split, both HOG models beat the majority-class dummy (Holm-adjusted
+  p < 0.001 by both tests). Logistic regression on pixels does by paired bootstrap
+  (adjusted p = 0.005) but not by McNemar (adjusted p = 0.087). The two HOG models cannot
+  be told apart (adjusted p = 0.22 by paired bootstrap, 0.24 by McNemar).
+- **On the photos, no baseline is shown to beat chance after correction.** Gradient
+  boosting on HOG has the only CIs that exclude 0.5, and only just. Against the
+  majority-class dummy, its Holm-adjusted p-values are 0.21 (paired bootstrap) and 0.46
+  (McNemar). It is suggestive at most.
+- **Two models put almost every photo in one class.**
+  - Logistic regression on pixels predicts "no benzene ring" for 390 of 396 photos (6 true
+    positives, 0 false positives).
+  - Logistic regression on HOG predicts "benzene ring" for 389 (196 true positives, 193
+    false positives).
+
+  The domain shift moves nearly all photos to one side of the decision boundary. This
+  probably comes from overall grey level for pixels, and from edges caused by texture and
+  lighting for HOG. These are hypotheses, not tested. Their photo ROC-AUCs (0.537, 0.515)
+  show that the photos are barely ranked either. The threshold stays fixed at 0.5 (it may
+  not be tuned on photos), so ROC-AUC is reported beside balanced accuracy as the
+  threshold-free measure. The same collapse is a failure mode to check for in the CNNs.
+- **The small gaps reflect a floor effect, not good transfer.** A model near chance on
+  synthetic data has little to lose on photos. Only logistic regression on HOG has a gap
+  whose CI excludes 0. The gap becomes informative for models well above chance on
+  synthetic data.
+- **The stratified dummy is not a usable chance reference.**
+  - The bootstrap CIs resample molecules or photos but hold each model's predictions
+    fixed. They do not include the dummy's own randomness, so one random draw can fall
+    outside 0.5. Its test score (0.455) and its "significant" difference from the
+    majority-class dummy (McNemar, adjusted p = 0.04) come from one draw.
+  - **Explained (2026-12-04).** scikit-learn's stratified dummy reseeds its random
+    generator from the fixed seed on every `predict_proba` call. The validation and test
+    splits both have 1,680 images, so the dummy made **the same 1,680 guesses on both**,
+    and only the labels differ. The guesses never depend on the image, and no label
+    information can reach them. Those guesses happen to contain exactly 840 "benzene ring"
+    predictions (about a 2% chance). With 840 true positives, that forces equal
+    false-positive and false-negative counts, so the symmetry follows. The score itself is
+    one chance draw: 764 of 1,680 correct, against an expected 840 ± 20.5. That is
+    z ≈ −3.7, two-sided p ≈ 2 × 10⁻⁴, and it was noticed only after looking at many
+    numbers. The validation score (0.507) and the test score (0.455) are the same guesses
+    against different labels, not two independent draws. This is not a bug or leakage.
+  - The majority-class dummy (exactly 0.5) is the chance reference. Random guessing has a
+    known spread: balanced accuracy 0.5 ± 0.012 (one SD) on the 1,680 test images and
+    ± 0.025 on the 396 photos. That band shows the spread better than the stratified
+    dummy's single draw.
+  - **Decision (2026-12-04):** the stratified dummy was removed from
+    `configs/experiment/baselines.yaml`. The tables above are from the run that still
+    included it and are kept as recorded. Its photo evaluation stays in
+    `output/evaluation/photo_evaluations.csv`, as every photo evaluation does.
 
 ### General
 
