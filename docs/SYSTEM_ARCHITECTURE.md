@@ -366,6 +366,36 @@ Every decided case gets a unit test.
    to one exact split), style counts per split and class, and per-class statistics used to
    check confounds (section 15).
 
+   **Data version 2 render (`chebi_v2`, render version 2).**
+   - **Images:** 11,200 of 5,600 molecules: 7,840 train, 1,680 validation, 1,680 test.
+     Every split and class has exactly as many Kekulé as circle images.
+   - **Checks:** no render failures, and all split-inheritance checks are zero.
+   - **Logged as expected:** 205 aromatic bonds in no fully aromatic ring were not circled,
+     and 22 molecules' InChIKey stereo layers changed when stereo was stripped.
+   - **The dataset is frozen:** any later change to sampling, splitting, or rendering gets
+     a new version and config name.
+
+   **Visual spot check (2026-12-04).** 13 images of 8 molecules, from train and validation
+   only. The test split was not looked at. The images were chosen by a fixed rule, not by
+   hand: the first non-test rows at lines 1,001, 3,001, 5,001, 7,001, 9,001, and 11,001
+   of `image_metadata.csv`, plus each molecule's other render where it was the next row.
+   - **No errors found:** each drawing matched its SMILES, and its depiction style
+     matched the metadata. In circle style, aromatic rings (including heteroaromatic ones
+     such as imidazole) had plain single bonds plus a circle, while exocyclic double bonds
+     stayed. The randomization families (fonts, explicit methyls, comic mode, rotation and
+     mirroring, line width, margins) were visible. Text stayed upright in rotated
+     molecules, labels were black, and nothing was clipped.
+   - **Two gaps from printed diagrams were noted (not errors):**
+     - *Large molecules are drawn small.* With bonds of about 16–22 px, atom labels are
+       only about 6–8 px tall and partly hard to read at 256 px. Bond length alone does
+       not predict the class (section 9).
+     - *Labels collide in crowded groups.* In a phosphate chain (ethyl-UTP), neighbouring
+       `O` and `OH` labels touched. That is RDKit's layout, and printed diagrams are
+       usually cleaner. It affects only densely substituted molecules.
+   - **Limits:** 13 of 11,200 images, viewed at 256 px. In the smallest rings, circles
+     could not be confirmed by eye; there the check relied on the drawing code and the
+     per-image circle counts, which agree.
+
 Generation is deterministic given its config and seed. Each dataset also records its data
 version, the SMARTS query, the RDKit version, and a log of excluded molecules with reasons
 (parse/sanitize failure, radical) and the aromaticity-audit disagreements. Rendering has its
