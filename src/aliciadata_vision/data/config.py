@@ -158,6 +158,14 @@ class SamplingConfig(_StrictModel):
             the same in dev and full configs. The run fails if the strata cannot supply
             enough (``aromatic_negative_fraction_max`` in the sampling summary). Added in
             data version 2; ``None`` ignores aromatic rings, as data version 1 did.
+        match_heteroatoms: Also match on the number of heteroatoms (non-carbon heavy
+            atoms, each drawn as a text label), so label density cannot separate the
+            classes. Off by default; being evaluated for data version 3.
+        heteroatom_bin_width: Width of the heteroatom-count bins (with matching on).
+        heteroatom_cap: Heteroatom counts at or above this value share one bin.
+        capacity_report_sizes: ``molecules_per_class`` values for which the sampling
+            summary reports the feasible range of ``aromatic_negative_fraction`` (sizes
+            above the maximum are skipped; the maximum is always included).
     """
 
     molecules_per_class: int | Literal["max"] = "max"
@@ -166,6 +174,17 @@ class SamplingConfig(_StrictModel):
     ring_count_cap: int = Field(default=4, ge=1)
     min_hard_negative_fraction: float = Field(default=0.3, ge=0.0, le=1.0)
     aromatic_negative_fraction: float | None = Field(default=None, ge=0.0, le=1.0)
+    match_heteroatoms: bool = False
+    heteroatom_bin_width: int = Field(default=2, ge=1)
+    heteroatom_cap: int = Field(default=10, ge=1)
+    capacity_report_sizes: tuple[int, ...] = (500, 1000, 1500, 2000, 2500, 2800, 3000)
+
+    @field_validator("capacity_report_sizes")
+    @classmethod
+    def _check_sizes(cls, value: tuple[int, ...]) -> tuple[int, ...]:
+        if any(size < 1 for size in value):
+            raise ValueError("capacity_report_sizes must be positive integers")
+        return tuple(sorted(set(value)))
 
     @field_validator("molecules_per_class")
     @classmethod

@@ -19,12 +19,11 @@ from aliciadata_vision.data.depiction import (
     RenderParams,
     analyze_rings,
     compute_coords,
-    count_heteroatoms,
     drawing_mol,
     render_molecule,
     transform_coords,
 )
-from aliciadata_vision.data.molecules import compile_query
+from aliciadata_vision.data.molecules import compile_query, count_heteroatoms
 from aliciadata_vision.data.render_molecules import resolve_fonts
 from aliciadata_vision.utils.regions import Point, rasterize
 

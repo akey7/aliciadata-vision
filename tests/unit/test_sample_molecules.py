@@ -11,7 +11,9 @@ from aliciadata_vision.data.config import DataConfig, SamplingConfig
 from aliciadata_vision.data.sample_molecules import (
     allocate,
     assign_strata,
+    capacity_report,
     fill_evenly,
+    heteroatom_bin,
     run,
     sample_balanced,
 )
@@ -161,9 +163,7 @@ STRATUM_B = "heavy_010-014|rings_2"
 
 def test_aromatic_negatives_taken_first() -> None:
     # A: ceil(0.4 * 4) = 2 wanted, 1 available. B: ceil(0.4 * 3) = 2 wanted and available.
-    result = sample_balanced(
-        AROMATIC_FRAME, _sampling(aromatic_negative_fraction=0.4), seed=0
-    )
+    result = sample_balanced(AROMATIC_FRAME, _sampling(aromatic_negative_fraction=0.4), seed=0)
     negatives = result.molecules[result.molecules["label"] == 0]
     by_stratum = negatives.groupby("stratum")["has_aromatic_ring"].sum()
     assert by_stratum[STRATUM_A] == 1
@@ -236,6 +236,81 @@ def test_fill_evenly_rejects_too_many() -> None:
         fill_evenly({"a": 4, "b": 4}, {"a": 1, "b": 9}, 6)
 
 
+def test_fill_evenly_respects_minimum() -> None:
+    quotas, available = {"a": 10, "b": 10}, {"a": 10, "b": 10}
+    # "a" must give at least 6; the remaining 2 go to "b" (both at the same level 0.2
+    # would give a only 2, below its minimum).
+    assert fill_evenly(quotas, available, 8, minimum={"a": 6}) == {"a": 6, "b": 2}
+    assert fill_evenly(quotas, available, 16, minimum={"a": 6}) == {"a": 8, "b": 8}
+    with pytest.raises(ValueError, match="below the required minimum"):
+        fill_evenly(quotas, available, 5, minimum={"a": 6})
+
+
+# --- capacity report --------------------------------------------------------------------
+
+
+def test_capacity_report_matches_hand_computation() -> None:
+    result = sample_balanced(AROMATIC_FRAME, _sampling(), seed=0)
+    report = capacity_report(result.strata, [3, 100], max_per_class=7)
+    # Size 7: quotas A 4, B 3. At most 1 + 2 aromatic negatives; at least 1, because A
+    # has only 3 negatives without an aromatic ring. Size 3: quotas A 2, B 1 (100 > max is
+    # skipped).
+    assert report == {
+        "3": {"aromatic_negative_fraction_min": 0.0, "aromatic_negative_fraction_max": 0.6667},
+        "7": {"aromatic_negative_fraction_min": 0.1429, "aromatic_negative_fraction_max": 0.4286},
+    }
+    assert result.summary["capacity_by_molecules_per_class"]["7"] == report["7"]
+    assert result.summary["aromatic_negative_fraction_min"] == pytest.approx(1 / 7, abs=1e-4)
+
+
+# --- heteroatom matching ----------------------------------------------------------------
+
+
+def _heteroatom_frame() -> pd.DataFrame:
+    # 8 positives (4 with 0 heteroatoms, 4 with 4); 8 negatives (2 with 0, 6 with 4).
+    frame = _frame([(7, 1, 1, 8, 8), (7, 1, 0, 8, 8)])
+    frame["n_heteroatoms"] = [0] * 4 + [4] * 4 + [0] * 2 + [4] * 6
+    return frame
+
+
+def test_strata_with_heteroatoms() -> None:
+    frame = _frame([(7, 1, 1, 1, 0), (7, 1, 0, 2, 0)])
+    frame["n_heteroatoms"] = [0, 3, 12]
+    keys = list(assign_strata(frame, _sampling(match_heteroatoms=True)))
+    assert keys == [
+        "heavy_005-009|rings_1|het_00-01",
+        "heavy_005-009|rings_1|het_02-03",
+        "heavy_005-009|rings_1|het_10+",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("count", "expected"), [(0, "het_00-02"), (8, "het_06-08"), (9, "het_09-09"), (10, "het_10+")]
+)
+def test_heteroatom_bin_clamps_at_cap(count: int, expected: str) -> None:
+    sampling = _sampling(match_heteroatoms=True, heteroatom_bin_width=3, heteroatom_cap=10)
+    assert heteroatom_bin(count, sampling) == expected
+
+
+def test_heteroatom_matching_balances_counts() -> None:
+    frame = _heteroatom_frame()
+    unmatched = sample_balanced(frame, _sampling(), seed=0).summary
+    assert unmatched["molecules_per_class_max"] == 8
+    assert unmatched["class_stats"]["0"]["n_heteroatoms_mean"] == 3.0
+    assert unmatched["class_stats"]["1"]["n_heteroatoms_mean"] == 2.0
+
+    matched = sample_balanced(frame, _sampling(match_heteroatoms=True), seed=0).summary
+    assert matched["molecules_per_class_max"] == 6  # het_00-01: 2 pairs; het_04-05: 4
+    stats = matched["class_stats"]
+    assert stats["0"]["n_heteroatoms_mean"] == stats["1"]["n_heteroatoms_mean"]
+    assert matched["match_heteroatoms"] is True
+
+
+def test_heteroatom_matching_requires_column() -> None:
+    with pytest.raises(ValueError, match="n_heteroatoms"):
+        sample_balanced(FRAME, _sampling(match_heteroatoms=True), seed=0)
+
+
 def test_aromatic_fraction_is_exact() -> None:
     # 20 negatives, 10 aromatic, quota 10. At 0.3, exactly 3 aromatic negatives for every
     # seed: the hard and remaining picks never add more.
@@ -247,7 +322,7 @@ def test_aromatic_fraction_is_exact() -> None:
 
 def test_too_few_non_aromatic_negatives_raises() -> None:
     # At 0.0, stratum A (4 negatives, 1 aromatic, quota 4) has only 3 non-aromatic ones.
-    with pytest.raises(ValueError, match="without an aromatic ring but has 3"):
+    with pytest.raises(ValueError, match=r"too few without one, so at least 1 \(0\.143"):
         sample_balanced(AROMATIC_FRAME, _sampling(aromatic_negative_fraction=0.0), seed=0)
 
 

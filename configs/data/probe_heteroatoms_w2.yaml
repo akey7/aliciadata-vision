@@ -1,0 +1,43 @@
+# Capacity probe for heteroatom matching (data version 3 decision, step A). Not a dataset:
+# run stages 1 and 2 only, then read capacity_by_molecules_per_class and the per-class
+# n_heteroatoms statistics in data/interim/chebi_v3_probe_het2/sampling_summary.json.
+# Same source, filters and labeling as default.yaml; heteroatom bins of width 2 (10+ shared).
+# The hard-negative minimum and aromatic fraction are off so stage 2 always writes its
+# summary; the capacity report does not depend on them.
+
+name: chebi_v3_probe_het2
+data_version: "3-probe"
+seed: 20261203
+
+source:
+  name: chebi
+  path: raw/chebi/chebi_lite_3_stars.sdf.gz
+  release: "2026-11-05 (SDF folder file date; downloaded 2026-12-03)"
+  sha256: beeb452b401d9a4ad9890c7aab527c03ae1b06c0e1d1ba36ea79d972d2b9f09a
+  id_property: "ChEBI ID"
+  name_property: "ChEBI NAME"
+
+filters:
+  allowed_elements: [C, H, N, O, S, P, F, Cl, Br, I]
+  min_heavy_atoms: 3
+  max_heavy_atoms: 40
+  keep_largest_fragment: true
+  exclude_radicals: true
+  dedupe_key: inchikey_connectivity
+
+labeling:
+  positive_smarts: "c1ccccc1"
+  aromaticity_model: rdkit_default
+  audit_aromaticity_model: simple
+
+sampling:
+  molecules_per_class: max
+  heavy_atom_bin_width: 5
+  match_ring_count: true
+  ring_count_cap: 4
+  min_hard_negative_fraction: 0.0
+  aromatic_negative_fraction: null
+  match_heteroatoms: true
+  heteroatom_bin_width: 2
+  heteroatom_cap: 10
+  capacity_report_sizes: [500, 1000, 1500, 2000, 2500, 2800, 3000]

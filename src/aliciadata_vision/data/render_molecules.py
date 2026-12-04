@@ -54,10 +54,15 @@ from aliciadata_vision.data.config import (
 from aliciadata_vision.data.depiction import (
     RenderedImage,
     RenderParams,
-    count_heteroatoms,
     render_molecule,
 )
-from aliciadata_vision.data.molecules import Mol, compile_query, dedupe_key, matches
+from aliciadata_vision.data.molecules import (
+    Mol,
+    compile_query,
+    count_heteroatoms,
+    dedupe_key,
+    matches,
+)
 from aliciadata_vision.data.split_molecules import LABELS, SPLITS, verify_split
 from aliciadata_vision.utils.paths import get_data_dir
 from aliciadata_vision.utils.regions import regions_to_json

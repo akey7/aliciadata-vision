@@ -221,6 +221,21 @@ Every decided case gets a unit test.
    aromatic_negative_fraction, aromatic_negative_fraction_max, hard_negative_fraction and
    per-class mean size and ring count from data/interim/chebi_v2/sampling_summary.json -->
 
+   **Heteroatom matching (being evaluated for data version 3).** With
+   `sampling.match_heteroatoms: true`, the strata gain a third key, the heteroatom count
+   (non-carbon heavy atoms, each drawn as a text label) in bins of
+   `sampling.heteroatom_bin_width`, with counts from `sampling.heteroatom_cap` up sharing
+   one bin (e.g. `heavy_020-024|rings_2|het_04-05`). Then atom-label density cannot separate
+   the classes either. It is off in the v2 configs. To decide whether the cost in data is
+   worth it, every `sampling_summary.json` has a capacity report
+   (`capacity_by_molecules_per_class`): for several values of `molecules_per_class`, the
+   range of exact aromatic fractions the strata allow. The minimum is above 0 when some
+   strata have too few negatives *without* an aromatic ring; the sampler then takes more
+   aromatic negatives there and fewer elsewhere. Two probe configs
+   (`configs/data/probe_heteroatoms_w2.yaml` and `_w3.yaml`, bin widths 2 and 3) produce
+   these reports with matching on. Decision: <!-- TODO(human): record whether heteroatom
+   matching is adopted, with which bins, molecules_per_class and aromatic fraction -->
+
    **Evaluation rule (data version 2).** Synthetic-test results are also reported
    separately for negatives with and without an aromatic ring (`has_aromatic_ring` in
    `image_metadata.csv`), so any remaining "aromatic ring present" shortcut shows up as a
@@ -490,6 +505,37 @@ The default dataset has one Kekulé and one circle image of every molecule (sect
 
 ## 9. Evaluation (planned)
 
+### Shortcut-cue baselines (implemented)
+
+Before any CNN is trained, `aliciadata_vision.evaluation.cue_baselines` measures how much of
+the label can be predicted from drawing properties a model can see without recognizing a
+benzene ring. These are the per-image metadata columns: heteroatom (atom-label) count,
+circles drawn, any aromatic ring, aromatic and heteroaromatic ring counts, ink fraction,
+bond length, line width, heavy atoms, ring count, and stereo bonds. `n_benzene_rings` is
+never used, since it encodes the label.
+
+- **Baselines:** each feature alone as the best single threshold, and logistic regression
+  and gradient boosting on all cues and on the cues that do not concern rings. Each is run
+  on all images and on each depiction style separately (circle cues exist only in circle
+  style).
+- **Splits:** fitted on train, scored on validation. The test split is never read, because
+  the result feeds a data-design decision.
+- **Scores:** balanced accuracy with a bootstrap 95% CI that resamples *molecules* (the
+  renders of one molecule are not independent), and ROC-AUC.
+- **Output:** `output/cue_baselines/<dataset>/cue_baselines.csv` and `.json`, the latter
+  with the primary result, the metadata file's SHA-256, git commit, and environment.
+
+**Decision rule for heteroatom matching (pre-declared 2026-12-03, before any result was
+seen).** The primary result is the balanced accuracy of the single `n_heteroatoms` threshold
+on all validation images of the v2 default dataset (`chebi_v2`). If its 95% CI lies at or
+below 0.60, the cue is weak: heteroatom matching is not adopted, and results are reported
+by heteroatom count. If the point estimate is 0.70 or above, matching is adopted (data
+version 3). Between the two, the human decides, also weighing the `non_ring_cues` models.
+Every other number is exploratory. Results: <!-- TODO(human): insert primary result from
+output/cue_baselines/chebi_v2/cue_baselines.json and the decision -->
+
+### General
+
 - **Metrics:** balanced accuracy (primary unless a config says otherwise), ROC-AUC, PR-AUC,
   F1, MCC, confusion matrices, and calibration (ECE, reliability diagrams).
 - **Statistics:** at least 5 seeds per headline comparison; mean ± SD and bootstrap 95% CIs;
@@ -567,7 +613,7 @@ sections. Unknown keys are errors, and loaded configs are immutable.
 | `source` | ChEBI SDF path (relative to `data/`), release, expected SHA-256, SDF property names |
 | `filters` | allowed elements, heavy-atom range (3–40), largest fragment, radical exclusion |
 | `labeling` | positive SMARTS, aromaticity model, audit model |
-| `sampling` | molecules per class (`max` or a number), heavy-atom bin width, ring-count matching and cap, minimum fractions of hard negatives and of aromatic negatives (data version 2) |
+| `sampling` | molecules per class (`max` or a number), heavy-atom bin width, ring-count matching and cap, minimum fraction of hard negatives, exact fraction of aromatic negatives (data version 2), optional heteroatom-count matching and its bins, and the sizes listed in the capacity report |
 | `split` | `random` or `scaffold`, train/val/test fractions (must sum to 1) |
 | `render` | render version, image size, renders per molecule, aromatic styles (`kekule`, `circle`) and their assignment, atom palette, stereo, font files (with SHA-256), line-width and font-size limits, `defaults`, and `randomization` (one switchable family per factor; section 6) |
 
@@ -643,8 +689,9 @@ output/<run_id>/
     density differs by class (`n_heteroatoms`). Taking more heteroaromatic negatives made
     this larger: mean heteroatoms per molecule, negatives vs positives, were 6.6 vs 5.8 in
     the v1 dev render and 8.2 vs 5.8 in the first v2 dev render (2026-12-03, before the
-    aromatic fraction was made exact; 76% aromatic negatives). Not yet controlled; report
-    results by heteroatom count.
+    aromatic fraction was made exact; 76% aromatic negatives). Not controlled in data
+    version 2 (heteroatom matching is being evaluated; section 4, step 6); report results by
+    heteroatom count.
   - *Number of circles.* Even when both classes have aromatic rings, positives often have
     several benzene rings: in that v2 dev render, circle-style images averaged 1.95 circles
     (positives) vs 1.18 (negatives). Report results by `n_circles_drawn`.

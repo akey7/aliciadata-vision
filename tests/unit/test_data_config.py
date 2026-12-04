@@ -60,6 +60,27 @@ def test_aromatic_negative_fraction_default_and_range() -> None:
             DataConfig.model_validate(raw)
 
 
+@pytest.mark.parametrize(
+    ("config_name", "width"),
+    [("probe_heteroatoms_w2.yaml", 2), ("probe_heteroatoms_w3.yaml", 3)],
+)
+def test_probe_configs_validate(config_name: str, width: int) -> None:
+    sampling = load_data_config(CONFIG_DIR / config_name).sampling
+    assert sampling.match_heteroatoms
+    assert sampling.heteroatom_bin_width == width
+    assert sampling.aromatic_negative_fraction is None
+
+
+def test_heteroatom_matching_off_by_default() -> None:
+    sampling = DataConfig.model_validate(_minimal()).sampling
+    assert not sampling.match_heteroatoms
+    assert sampling.capacity_report_sizes == tuple(sorted(sampling.capacity_report_sizes))
+    raw = _minimal()
+    raw["sampling"] = {"capacity_report_sizes": [0, 100]}
+    with pytest.raises(ValidationError):
+        DataConfig.model_validate(raw)
+
+
 def test_font_path_serializes_with_forward_slashes() -> None:
     raw = _minimal()
     # On Windows, str(Path(...)) uses backslashes; the dumped config must not.

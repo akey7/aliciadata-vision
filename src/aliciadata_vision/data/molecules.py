@@ -64,6 +64,8 @@ class MoleculeFeatures:
         has_aromatic_ring: True if any ring has only aromatic bonds (see
             :func:`has_aromatic_ring`). Every positive has one; for negatives it marks
             heteroaromatic rings such as pyridine or thiophene.
+        n_heteroatoms: Number of heavy atoms that are not carbon (drawn as text labels;
+            see :func:`count_heteroatoms`). Added for heteroatom matching (data version 3).
         scaffold_smiles: Bemis-Murcko scaffold SMILES ("" for acyclic molecules).
     """
 
@@ -77,6 +79,7 @@ class MoleculeFeatures:
     num_rings: int
     has_six_membered_ring: bool
     has_aromatic_ring: bool
+    n_heteroatoms: int
     scaffold_smiles: str
 
     @property
@@ -216,6 +219,14 @@ def has_aromatic_ring(mol: Mol) -> bool:
     )
 
 
+def count_heteroatoms(mol: Mol) -> int:
+    """Number of heavy atoms that are not carbon (each is drawn with a text label).
+
+    Shared by stage 1 (heteroatom matching) and stage 4 (image metadata).
+    """
+    return sum(1 for atom in mol.GetAtoms() if atom.GetAtomicNum() not in (1, 6))
+
+
 def describe(mol: Mol, query: Mol) -> MoleculeFeatures | Exclusion:
     """Compute the label and metadata for a standardized molecule.
 
@@ -243,6 +254,7 @@ def describe(mol: Mol, query: Mol) -> MoleculeFeatures | Exclusion:
         num_rings=len(rings),
         has_six_membered_ring=any(len(ring) == 6 for ring in rings),
         has_aromatic_ring=has_aromatic_ring(mol),
+        n_heteroatoms=count_heteroatoms(mol),
         scaffold_smiles=scaffold,
     )
 

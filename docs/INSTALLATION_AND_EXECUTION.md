@@ -178,7 +178,7 @@ It writes to `data/interim/<config name>/`:
 
 | File | Contents |
 |---|---|
-| `molecules.csv` | One row per kept molecule: ChEBI ID and name, canonical SMILES, InChIKey, label, audit label, `quinone_like`, heavy atoms, ring count, six-membered-ring flag, aromatic-ring flag (`has_aromatic_ring`), Murcko scaffold, whether fragments were removed |
+| `molecules.csv` | One row per kept molecule: ChEBI ID and name, canonical SMILES, InChIKey, label, audit label, `quinone_like`, heavy atoms, ring count, six-membered-ring flag, aromatic-ring flag (`has_aromatic_ring`), heteroatom count (`n_heteroatoms`), Murcko scaffold, whether fragments were removed |
 | `excluded.csv` | Every dropped record with its reason (parse or sanitize failure, radical, disallowed element, size, duplicate, ...) |
 | `summary.json` | Counts by label and exclusion reason, aromaticity-audit disagreements, source checksum, RDKit version |
 
@@ -203,7 +203,7 @@ It writes to the same folder:
 |---|---|
 | `sampled.csv` | The selected molecules (stage-1 columns plus `stratum`) |
 | `sampling_strata.csv` | Per group: molecules available in each class (and aromatic negatives available), how many were sampled, the most aromatic negatives the group can contribute, and how many it contributed |
-| `sampling_summary.json` | Molecules per class (and the most matching allows), hard- and aromatic-negative fractions, `aromatic_negative_fraction_max`, and mean size, ring count, and aromatic-ring share per class |
+| `sampling_summary.json` | Molecules per class (and the most matching allows), hard- and aromatic-negative fractions with the feasible aromatic range (`aromatic_negative_fraction_min`/`_max`), the capacity report (`capacity_by_molecules_per_class`), and per class the mean size, ring count, aromatic-ring share, and heteroatom count |
 
 Like stage 1, it refuses to replace existing files unless you add `--overwrite`.
 
@@ -214,6 +214,12 @@ Like stage 1, it refuses to replace existing files unless you add `--overwrite`.
 If you change `molecules_per_class` or the fraction, stage 2 stops with the most the strata
 allow when the fraction cannot be met; `aromatic_negative_fraction_max` in
 `sampling_summary.json` gives the same number for a successful run.
+
+**Heteroatom-matching probes.** `configs/data/probe_heteroatoms_w2.yaml` and
+`probe_heteroatoms_w3.yaml` are not datasets: run only stages 1 and 2 with them and read
+`capacity_by_molecules_per_class` and the per-class `n_heteroatoms` statistics in their
+`sampling_summary.json` (see
+[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#4-synthetic-data-pipeline-planned), step 6).
 
 **Stage 3: split molecules.** Assigns each sampled molecule to train, validation or test
 (scaffold split by default; see
@@ -313,6 +319,22 @@ label definition above, and aim for a similar number of images in each class.
 
 Every run is defined by a YAML config in `configs/`. Runs write their outputs to a run
 directory under `output/`.
+
+### Shortcut-cue baselines (no training needed)
+
+Measures how well drawing properties alone (atom-label count, circles, aromatic rings,
+ink, scale) predict the label, fitted on train and scored on validation (see
+[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#9-evaluation-planned)). Needs stage 4's
+`image_metadata.csv` for the same data config:
+
+```bash
+uv run python -m aliciadata_vision.evaluation.cue_baselines --config configs/data/default.yaml
+```
+
+It writes `output/cue_baselines/<config name>/cue_baselines.csv` (one row per subset and
+baseline) and `cue_baselines.json` (the pre-declared primary result, all results, and
+provenance). It refuses to replace earlier results unless you add `--overwrite`;
+`--n-bootstrap` sets the bootstrap replicates (default 1000).
 
 ```bash
 # Placeholders: commands and config paths will be confirmed when the code exists.

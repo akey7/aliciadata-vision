@@ -219,6 +219,20 @@ def test_has_aromatic_ring(smiles: str, aromatic: bool) -> None:
     assert _features(smiles).has_aromatic_ring is aromatic
 
 
+@pytest.mark.parametrize(
+    ("smiles", "count"),
+    [
+        ("c1ccccc1", 0),
+        ("c1ccncc1", 1),  # pyridine
+        ("Clc1ccccc1", 1),
+        ("CC(=O)Oc1ccccc1C(=O)O", 4),  # aspirin
+        ("[NH3+]c1ccccc1", 1),  # explicit-charge N still counts once
+    ],
+)
+def test_n_heteroatoms(smiles: str, count: int) -> None:
+    assert _features(smiles).n_heteroatoms == count
+
+
 def test_every_positive_has_an_aromatic_ring() -> None:
     for smiles in ("c1ccccc1", "Oc1ccccc1", "c1ccc2ccccc2c1", "O=C1c2ccccc2C(=O)c2ccccc12"):
         features = _features(smiles)

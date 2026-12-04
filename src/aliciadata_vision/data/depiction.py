@@ -204,11 +204,6 @@ def _ring_kind(mol: Mol, atoms: tuple[int, ...], is_aromatic: bool) -> str:
     return OTHER_RING
 
 
-def count_heteroatoms(mol: Mol) -> int:
-    """Number of heavy atoms that are not carbon (each is drawn with a text label)."""
-    return sum(1 for atom in mol.GetAtoms() if atom.GetAtomicNum() not in (1, 6))
-
-
 # --- coordinates ------------------------------------------------------------------------
 
 
