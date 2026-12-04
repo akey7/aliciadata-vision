@@ -350,6 +350,10 @@ If anything breaks a rule, it stops with one message that lists every problem:
 
 Identical photos are only reported. Deciding which copy and label are right is up to you.
 
+The check passed on 2026-12-04 with **396 photos**: 198 in `0_non_benzene_ring` and 198
+in `1_benzene_ring`, so the classes are exactly balanced. It found no layout problems and
+no identical files.
+
 **Assembling a comparable set.** Photograph diagrams from printed chemistry books with a phone
 or camera, crop each to roughly one diagram, convert to grayscale and even out the contrast,
 sort them into the two class folders using the label definition above, and aim for a similar
