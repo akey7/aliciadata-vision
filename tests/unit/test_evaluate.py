@@ -301,7 +301,9 @@ def _cnn_config(tmp_path: Path, *, primary: bool = True) -> CNNExperimentConfig:
     preprocess = tmp_path / "cnn_preprocess.yaml"
     preprocess.write_text("image_size: 64\nchannels: 1\nnormalize: none\n", encoding="utf-8")
     network = tmp_path / "network.yaml"
-    network.write_text("kind: small_cnn\nin_channels: 1\nwidths: [4, 8]\n", encoding="utf-8")
+    network.write_text(
+        "kind: small_cnn\nin_channels: 1\nwidths: [4, 8]\nnorm_groups: 4\n", encoding="utf-8"
+    )
     return CNNExperimentConfig.model_validate(
         {
             "name": "unit_cnn",

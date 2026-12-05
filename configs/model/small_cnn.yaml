@@ -5,7 +5,12 @@ kind: small_cnn
 name: small_cnn
 # Must match the preprocessing's channels (configs/preprocess/grayscale.yaml).
 in_channels: 1
-# Four stages of two 3 x 3 conv-BN-ReLU layers and a 2 x 2 max pool:
+# Four stages of two 3 x 3 conv-norm-ReLU layers and a 2 x 2 max pool:
 # 224 -> 112 -> 56 -> 28 -> 14, then global average pooling and a linear head.
 widths: [32, 64, 128, 256]
+# GroupNorm (8 groups per layer) since 2026-12-04. The first runs used BatchNorm (norm: batch),
+# whose train/eval mismatch made validation predictions collapse to one class on many epochs.
+# Decided from validation curves only, before any test or photo scoring (section 8).
+norm: group
+norm_groups: 8
 dropout: 0.2

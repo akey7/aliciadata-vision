@@ -656,15 +656,17 @@ belong to training-time degradation, not to rendering.
   evaluation results").
 
 - **Small CNN (baseline 5, implemented 2026-12-04):** `aliciadata_vision.models.networks`,
-  config `configs/model/small_cnn.yaml`. Four stages of two 3 × 3 conv–batch-norm–ReLU
-  layers and a 2 × 2 max pool (widths 32, 64, 128, 256), then global average pooling,
+  config `configs/model/small_cnn.yaml`. Four stages of two 3 × 3 conv–GroupNorm–ReLU
+  layers (8 groups) and a 2 × 2 max pool (widths 32, 64, 128, 256), then global average
+  pooling,
   dropout 0.2, and a linear head with one logit. At 224 px the last feature map is 14 × 14.
   Global average pooling makes the prediction largely independent of where the ring is.
   Input: 1-channel grayscale at 224 px, values in [0, 1], no ImageNet normalization
   (`configs/preprocess/grayscale.yaml`, otherwise identical to the shared default). The
   same resolution as the pretrained backbones keeps the two comparable. Every network maps
   `(B, C, H, W)` to logits `(B,)`; stage D2 adds the torchvision backbones as further
-  config kinds.
+  config kinds. GroupNorm replaced BatchNorm after the first training run (section 8,
+  "Normalization change"); `norm: batch` still builds the original version.
 
 - **Transfer learning:** ImageNet-pretrained backbones from `torchvision.models` (e.g.
   ResNet-18/50, EfficientNet, ConvNeXt-Tiny), each under four regimes: frozen feature
@@ -709,6 +711,29 @@ CNN experiment config (`CNNExperimentConfig`, e.g. `configs/experiment/small_cnn
 for the small CNN in the mixed condition, the seed-averaged photo balanced accuracy is
 compared with gradient boosting on HOG, the classical baseline with the best validation
 score. The test is a paired bootstrap over photos. Everything else is exploratory.
+
+**Normalization change (2026-12-04, decided from validation curves only).** The first
+training run of `small_cnn_mixed` used BatchNorm. Its best validation balanced accuracies
+over seeds 0–4 were 0.931, 0.927, 0.911, 0.925, and 0.817 (best epochs 23, 17, 10, 17,
+5). Those numbers come from the human's run.
+
+- **What went wrong:** training loss fell smoothly, but validation jumped between about
+  0.9 and exactly 0.5 from one epoch to the next.
+  - On the 0.5 epochs, every validation image got the same class, and validation loss
+    rose to 15–75. ROC-AUC often stayed high (for example 0.93 at a 0.5 epoch), so the
+    images were still ranked well, but every score sat on one side of the threshold.
+  - Seed 4 stopped at epoch 15 because of ten such epochs in a row after its best.
+- **Most likely cause:** BatchNorm's train/eval mismatch. Training normalizes each batch
+  with its own statistics, evaluation with running averages that lag behind fast-changing
+  weights. The almost-uniform white inputs probably make it worse.
+- **Why it mattered:** selecting the "best epoch" on such noisy validation scores picks
+  lucky peaks.
+- **Decision:** the small CNN now uses GroupNorm (8 groups per layer). It has no running
+  statistics, so training and evaluation compute the same thing.
+- **Clean change:** the change was decided from validation curves only. No CNN had been
+  scored on the test split or the photos, and the BatchNorm checkpoints were not
+  evaluated. All 5 seeds are retrained with the new config, and only the GroupNorm runs
+  are evaluated.
 
 **Learning curves** train on nested subsets of the training molecules (50, 100, 250, 500,
 1,000, and all, about 1,960 per class in data version 2) with the same validation and test

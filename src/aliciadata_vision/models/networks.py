@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Literal
 
 import torch
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from torch import nn
 
 from aliciadata_vision.utils.config import load_yaml_config
@@ -29,9 +29,16 @@ class SmallCNNConfig(BaseModel):
         kind: Always ``small_cnn``.
         name: Short model name, used in run and evaluation outputs.
         in_channels: Image channels; must match the preprocessing config's ``channels``.
-        widths: Output channels of each stage. Each stage is two 3 x 3 conv-BN-ReLU layers
+        widths: Output channels of each stage. Each stage is two 3 x 3 conv-norm-ReLU layers
             and a 2 x 2 max pool, so the input side must be divisible by
             ``2 ** len(widths)`` (224 with 4 stages gives 14 x 14 feature maps).
+        norm: Normalization after each conv. ``group`` (GroupNorm, the default since
+            2026-12-04) behaves identically in training and evaluation. ``batch``
+            (BatchNorm) normalizes with batch statistics in training but running averages
+            in evaluation; with this model and data that mismatch made validation
+            predictions collapse to one class on many epochs (docs/SYSTEM_ARCHITECTURE.md,
+            section 8). Kept so the first runs can be reproduced.
+        norm_groups: Channel groups per GroupNorm layer; must divide every width.
         dropout: Dropout before the linear head.
     """
 
@@ -41,6 +48,8 @@ class SmallCNNConfig(BaseModel):
     name: str = Field(default="small_cnn", min_length=1)
     in_channels: Literal[1, 3] = 1
     widths: tuple[int, ...] = Field(default=(32, 64, 128, 256), min_length=1)
+    norm: Literal["group", "batch"] = "group"
+    norm_groups: int = Field(default=8, ge=1)
     dropout: float = Field(default=0.2, ge=0.0, lt=1.0)
 
     @field_validator("widths")
@@ -50,15 +59,28 @@ class SmallCNNConfig(BaseModel):
             raise ValueError("widths must be positive")
         return value
 
+    @model_validator(mode="after")
+    def _check_groups(self) -> SmallCNNConfig:
+        if self.norm == "group":
+            bad = [width for width in self.widths if width % self.norm_groups]
+            if bad:
+                raise ValueError(f"norm_groups {self.norm_groups} does not divide widths {bad}")
+        return self
+
 
 # Stage D2 turns this into a discriminated union with the torchvision backbones.
 NetworkConfig = SmallCNNConfig
 
 
-def _conv_bn_relu(in_channels: int, out_channels: int) -> nn.Sequential:
+def _conv_norm_relu(in_channels: int, out_channels: int, config: SmallCNNConfig) -> nn.Sequential:
+    norm: nn.Module = (
+        nn.GroupNorm(config.norm_groups, out_channels)
+        if config.norm == "group"
+        else nn.BatchNorm2d(out_channels)
+    )
     return nn.Sequential(
         nn.Conv2d(in_channels, out_channels, kernel_size=3, padding=1, bias=False),
-        nn.BatchNorm2d(out_channels),
+        norm,
         nn.ReLU(inplace=True),
     )
 
@@ -74,7 +96,10 @@ class SmallCNN(nn.Module):
         layers: list[nn.Module] = []
         channels: int = config.in_channels
         for width in config.widths:
-            layers += [_conv_bn_relu(channels, width), _conv_bn_relu(width, width)]
+            layers += [
+                _conv_norm_relu(channels, width, config),
+                _conv_norm_relu(width, width, config),
+            ]
             layers.append(nn.MaxPool2d(2))
             channels = width
         self.features = nn.Sequential(*layers)
