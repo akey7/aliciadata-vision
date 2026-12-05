@@ -1,0 +1,11 @@
+# ResNet-18, regime (c): full fine-tuning from ImageNet weights
+# (docs/SYSTEM_ARCHITECTURE.md, section 7, "Transfer learning").
+# Schema: aliciadata_vision.models.networks.ResNetConfig.
+
+kind: resnet
+name: resnet18_full
+arch: resnet18
+in_channels: 3
+pretrained: true
+trainable: all
+dropout: 0.2

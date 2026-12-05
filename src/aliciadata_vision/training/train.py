@@ -65,6 +65,7 @@ from aliciadata_vision.data.preprocess import (
 from aliciadata_vision.evaluation.metrics import balanced_accuracy, roc_auc
 from aliciadata_vision.models.networks import (
     NetworkConfig,
+    ResNetConfig,
     build_network,
     count_parameters,
     load_network_config,
@@ -181,28 +182,33 @@ def recalibrate_batch_norm(
     loader: DataLoader[tuple[torch.Tensor, int]],
     device: torch.device,
 ) -> int:
-    """Recompute every BatchNorm layer's running statistics from ``loader``.
+    """Recompute the running statistics of the BatchNorm layers that are being trained.
 
     The running averages are reset and replaced by the equal-weighted average over the
     loader's batches of each batch's mean and variance, computed with the current weights
     in training mode, without gradients and in float32. The weights are not changed.
-    Dropout layers come after the last BatchNorm in the small CNN, so they do not affect
-    the statistics.
+    Dropout layers come after the last BatchNorm in every network here, so they do not
+    affect the statistics.
+
+    Only layers that are in training mode after ``model.train()`` are recalibrated. Frozen
+    layers of a transfer-learning network stay in evaluation mode, so their ImageNet
+    statistics are kept.
 
     Returns:
-        The number of images used (0 if the model has no BatchNorm layer, which is then
+        The number of images used (0 if no BatchNorm layer is trained; the model is then
         left untouched).
     """
     batch_norms = (nn.BatchNorm1d, nn.BatchNorm2d, nn.BatchNorm3d)
-    layers = [m for m in model.modules() if isinstance(m, batch_norms)]
+    was_training = model.training
+    model.train()
+    layers = [m for m in model.modules() if isinstance(m, batch_norms) and m.training]
     if not layers:
+        model.train(was_training)
         return 0
     momenta = [layer.momentum for layer in layers]
     for layer in layers:
         layer.reset_running_stats()
         layer.momentum = None  # cumulative (equal-weighted) average over the batches
-    was_training = model.training
-    model.train()
     count = 0
     with torch.no_grad():
         for images, _ in loader:
@@ -294,6 +300,10 @@ def _resolved_configs(
             f"the network expects {network_config.in_channels} channel(s) but the "
             f"preprocessing produces {preprocess_config.channels}"
         )
+    # All four transfer-learning regimes see the same input, the one the ImageNet weights
+    # expect, so they differ only in initialization and in what is trained.
+    if isinstance(network_config, ResNetConfig) and preprocess_config.normalize != "imagenet":
+        raise ValueError("ResNet networks need ImageNet-normalized input (normalize: imagenet)")
     resolved = {
         "experiment": config.model_dump(mode="json"),
         "network": network_config.model_dump(mode="json"),
@@ -368,8 +378,11 @@ def train_seed(
         calibration_loader = make_loader(calibration_set, shuffle=False, **loader_args)
 
     model = build_network(network_config).to(device)
+    # Frozen parameters (transfer-learning regimes) are left out of the optimizer, so
+    # weight decay cannot move them either.
+    trainable = [p for p in model.parameters() if p.requires_grad]
     optimizer = torch.optim.AdamW(
-        model.parameters(), lr=training.learning_rate, weight_decay=training.weight_decay
+        trainable, lr=training.learning_rate, weight_decay=training.weight_decay
     )
     scheduler: torch.optim.lr_scheduler.LRScheduler | None = None
     if training.scheduler == "cosine":
@@ -504,6 +517,7 @@ def train_seed(
             EVAL_SPLIT: int(val_set.metadata["source_id"].nunique()),
         },
         "parameters": count_parameters(model),
+        "parameters_total": count_parameters(model, trainable_only=False),
         "best_epoch": best_epoch,
         "best_val_balanced_accuracy": best_score,
         "epochs_run": len(history),

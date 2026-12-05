@@ -101,7 +101,7 @@ from aliciadata_vision.evaluation.metrics import (
     roc_auc,
 )
 from aliciadata_vision.models.baselines import BaselineSpec
-from aliciadata_vision.models.networks import NetworkConfig, build_network
+from aliciadata_vision.models.networks import build_network, parse_network_config
 from aliciadata_vision.training.config import (
     BaselineExperimentConfig,
     CNNExperimentConfig,
@@ -873,7 +873,10 @@ def score_cnn_runs(
     test_logits: dict[str, FloatArray] = {}
     photo_logits: dict[str, FloatArray] = {}
     for seed, checkpoint in checkpoints.items():
-        network = build_network(NetworkConfig.model_validate(checkpoint["network_config"]))
+        # The checkpoint holds every weight: no ImageNet download needed.
+        network = build_network(
+            parse_network_config(checkpoint["network_config"]), load_pretrained=False
+        )
         network.load_state_dict(checkpoint["model_state"])
         network.to(device)
         name = cnn_model_name(config.name, seed)

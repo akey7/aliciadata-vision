@@ -672,6 +672,44 @@ belong to training-time degradation, not to rendering.
   ResNet-18/50, EfficientNet, ConvNeXt-Tiny), each under four regimes: frozen feature
   extractor + linear head, partial fine-tuning, full fine-tuning, and random initialization.
 
+  **Implementation, ResNet-18 first (stage D2, 2026-12-05).** `ResNetClassifier` in
+  `aliciadata_vision.models.networks` (config kind `resnet`). torchvision's ResNet-18
+  with its 1000-class layer removed. After global average pooling (512 features) come
+  dropout 0.2 and a linear head with one logit, as in the small CNN. The four regimes are
+  two config settings:
+
+  | Regime | Model config | `pretrained` | `trainable` | Learning rate |
+  |---|---|---|---|---|
+  | (a) frozen + linear head | `resnet18_frozen.yaml` | true | `head` | 1e-3 |
+  | (b) partial fine-tuning | `resnet18_partial.yaml` | true | `layer4` (+ head) | 1e-4 |
+  | (c) full fine-tuning | `resnet18_full.yaml` | true | `all` | 1e-4 |
+  | (d) random initialization | `resnet18_scratch.yaml` | false | `all` | 1e-3 |
+
+  - **Weights:** torchvision's `IMAGENET1K_V1`, downloaded once by torchvision into its
+    own cache (`TORCH_HOME`), never into `data/` or `output/`. Evaluation rebuilds the
+    network without the download, since the checkpoint holds every weight.
+  - **Input, identical for all four regimes:** the shared default preprocessing
+    (`configs/preprocess/default.yaml`): 224 px, the gray image copied to three channels,
+    ImageNet mean/SD normalization. So (d) differs from (c) only in initialization. The
+    training code refuses a ResNet config without ImageNet normalization.
+  - **Frozen layers** keep their ImageNet weights *and* BatchNorm running statistics. Their
+    BatchNorm layers stay in evaluation mode while the rest trains. The BatchNorm
+    recalibration before each validation pass (section 8) recomputes only the trained
+    layers' statistics: layer4 in (b), every layer in (c) and (d), none in (a). Frozen
+    parameters are left out of the optimizer, so weight decay cannot move them.
+  - **Learning rates (a design choice, not tuned):** the trained-from-scratch parts use the
+    small CNN's 1e-3 (the head in (a), the whole network in (d)). Fine-tuning pretrained
+    weights uses 1e-4, so the ImageNet features are adapted rather than overwritten
+    early. Every other setting is the small CNN's: AdamW, weight decay 1e-4, batch 64,
+    cosine schedule, 20–60 epochs, patience 10, 5 seeds. The learning rate therefore
+    differs between regimes along with what is trained. That is the usual practice, but it
+    means a regime difference cannot be credited to freezing alone.
+  - **Status:** exploratory. The pre-declared primary comparison remains the small CNN's
+    (section 8). All four regimes are trained on the "mixed" depiction-style condition,
+    evaluated on the test split and the photos with the baselines alongside, and all are
+    reported.
+    <!-- TODO(human): add D2 validation and evaluation results from output/runs/resnet18_*_mixed and output/evaluation/resnet18_*_mixed. -->
+
 ---
 
 ## 8. Training (planned)
