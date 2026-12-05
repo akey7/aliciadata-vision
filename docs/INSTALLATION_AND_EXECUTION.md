@@ -437,12 +437,46 @@ every photo evaluation. It refuses to replace earlier results unless you add
 `--overwrite`. `--n-bootstrap` sets the resamples (default 2000). It stops if the image
 metadata changed after the baselines were fitted; refit them first in that case.
 
+### Small CNN (stage D1)
+
+Trains the small CNN from scratch, once per seed (5 seeds), on the synthetic train split,
+with early stopping on validation. It uses the GPU if one is available (CUDA, then MPS,
+then CPU). There is one config per depiction-style condition (see
+[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#8-training-planned), section 8). Mixed is
+the primary condition:
+
 ```bash
-# Placeholder: the CNN training command will be confirmed when the code exists.
-uv run python -m aliciadata_vision.training.train --config configs/experiment/<name>.yaml
+uv run python -m aliciadata_vision.training.train --config configs/experiment/small_cnn_mixed.yaml
+uv run python -m aliciadata_vision.training.train --config configs/experiment/small_cnn_kekule.yaml
+uv run python -m aliciadata_vision.training.train --config configs/experiment/small_cnn_circle.yaml
 ```
 
-<!-- TODO: list the experiment configs (baselines, transfer learning, learning curves, robustness, interpretability, photo case study) once they exist. -->
+Each seed writes `output/runs/<experiment name>/seed_<seed>/`:
+- `metrics.csv`: one row per epoch;
+- `val_predictions.csv`;
+- `checkpoints/best.pt` and `checkpoints/last.pt`;
+- `config.resolved.yaml`, `environment.json` and `summary.json`.
+
+Add `--seed N` (repeatable) to train only some seeds. It refuses to replace an existing run
+unless you add `--overwrite`. It never reads the test split or the photos. If DataLoader
+workers cause trouble on Windows, set `training.num_workers: 0` in the config.
+
+Then score every seed once on the test split and the photos, with the baselines alongside
+(needed for the pre-declared primary comparison of the mixed condition):
+
+```bash
+uv run python -m aliciadata_vision.evaluation.evaluate --experiment configs/experiment/small_cnn_mixed.yaml --photos configs/photos/textbook.yaml --baselines configs/experiment/baselines.yaml
+```
+
+This writes the same files as the baseline evaluation, under
+`output/evaluation/<experiment name>/`, plus:
+- `seed_summary.csv`: mean ± SD over seeds;
+- `primary.json`: the primary comparison (mixed condition only).
+
+The Kekulé-only and circle-only ablations are evaluated the same way with their own
+configs. All three conditions are reported, whatever the results.
+
+<!-- TODO: list the remaining experiment configs (transfer learning, learning curves, robustness, interpretability) once they exist. -->
 
 ### Outputs
 

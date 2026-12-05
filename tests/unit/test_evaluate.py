@@ -11,9 +11,9 @@ from PIL import Image
 
 from aliciadata_vision.data.photos import PhotoSetConfig
 from aliciadata_vision.evaluation import evaluate
-from aliciadata_vision.evaluation.evaluate import evaluate_scores, slice_masks
-from aliciadata_vision.training import fit_baselines
-from aliciadata_vision.training.config import BaselineExperimentConfig
+from aliciadata_vision.evaluation.evaluate import evaluate_scores, seed_summary, slice_masks
+from aliciadata_vision.training import fit_baselines, train
+from aliciadata_vision.training.config import BaselineExperimentConfig, CNNExperimentConfig
 
 PHOTO_CONFIG = PhotoSetConfig(name="photos", classes={0: "non_benzene_ring", 1: "benzene_ring"})
 # (smiles, n_heteroatoms, has_aromatic_ring) per class; ring heteroatoms: indole and pyridine.
@@ -279,6 +279,109 @@ def test_run_rejects_changed_metadata(fitted: tuple[BaselineExperimentConfig, Pa
     metadata.to_csv(path, index=False)
     with pytest.raises(ValueError, match="changed since"):
         evaluate.run(config, PHOTO_CONFIG, data_dir=data_dir, output_dir=out, n_bootstrap=5)
+
+
+def test_seed_summary_mean_and_sd() -> None:
+    metrics = pd.DataFrame(
+        {
+            "model": ["a", "b", "baseline"],
+            "dataset": ["photos"] * 3,
+            "slice": ["all"] * 3,
+            **{m: [0.6, 0.8, 0.1] for m in evaluate.SUMMARY_METRICS},
+        }
+    )
+    table = seed_summary(metrics, "exp", ["a", "b"]).iloc[0]
+    assert table["n_seeds"] == 2
+    assert table["balanced_accuracy_mean"] == pytest.approx(0.7)
+    assert table["balanced_accuracy_sd"] == pytest.approx(np.std([0.6, 0.8], ddof=1))
+
+
+def _cnn_config(tmp_path: Path, *, primary: bool = True) -> CNNExperimentConfig:
+    """Uses the data config written by :func:`_config` (via the ``fitted`` fixture)."""
+    preprocess = tmp_path / "cnn_preprocess.yaml"
+    preprocess.write_text("image_size: 64\nchannels: 1\nnormalize: none\n", encoding="utf-8")
+    network = tmp_path / "network.yaml"
+    network.write_text(
+        "kind: small_cnn\nin_channels: 1\nwidths: [4, 8]\nnorm_groups: 4\n", encoding="utf-8"
+    )
+    return CNNExperimentConfig.model_validate(
+        {
+            "name": "unit_cnn",
+            "seeds": [0, 1],
+            "data_config": str(tmp_path / "data.yaml"),
+            "preprocess_config": str(preprocess),
+            "network_config": str(network),
+            "train_styles": ["kekule", "circle"],
+            "training": {
+                "device": "cpu",
+                "batch_size": 4,
+                "max_epochs": 2,
+                "num_workers": 0,
+            },
+            "primary_comparison": {"baseline": "logreg_pixels"} if primary else None,
+        }
+    )
+
+
+def test_run_cnn_with_baselines_and_primary(
+    tmp_path: Path, fitted: tuple[BaselineExperimentConfig, Path, Path]
+) -> None:
+    baselines, data_dir, out = fitted
+    cnn = _cnn_config(tmp_path)
+    train.run(cnn, data_dir=data_dir, output_dir=out)
+    tables = evaluate.run_cnn(
+        cnn, PHOTO_CONFIG, data_dir=data_dir, output_dir=out, baselines=baselines, n_bootstrap=20
+    )
+    result = out / "evaluation" / "unit_cnn"
+    for name in evaluate.OUTPUT_FILES + evaluate.CNN_OUTPUT_FILES:
+        assert (result / name).is_file(), name
+
+    models = ["unit_cnn_seed0", "unit_cnn_seed1", "dummy_most_frequent", "logreg_pixels"]
+    assert list(dict.fromkeys(tables.metrics["model"])) == models
+    assert len(tables.comparisons) == 2 * 6  # 4 models -> 6 pairs, on each dataset
+    seeds = pd.read_csv(result / "seed_summary.csv")
+    assert set(seeds["n_seeds"]) == {2}
+    assert ("photos", "all") in set(zip(seeds["dataset"], seeds["slice"], strict=True))
+
+    primary = json.loads((result / "primary.json").read_text(encoding="utf-8"))
+    assert (primary["baseline"], primary["dataset"], primary["n_seeds"]) == (
+        "logreg_pixels",
+        "photos",
+        2,
+    )
+    assert primary["experiment_mean"] == pytest.approx(np.mean(primary["experiment_per_seed"]))
+    assert primary["difference"] == pytest.approx(
+        primary["experiment_mean"] - primary["baseline_value"]
+    )
+    summary = json.loads((result / "summary.json").read_text(encoding="utf-8"))
+    assert summary["model_family"] == "cnn"
+    assert summary["primary_comparison"]["baseline"] == "logreg_pixels"
+    assert summary["models"] == models
+
+    registry = pd.read_csv(out / "evaluation" / "photo_evaluations.csv")
+    assert list(registry["experiment"]) == ["unit_cnn"] * 4
+
+
+def test_run_cnn_needs_baselines_for_primary(
+    tmp_path: Path, fitted: tuple[BaselineExperimentConfig, Path, Path]
+) -> None:
+    _, data_dir, out = fitted
+    with pytest.raises(ValueError, match="--baselines"):
+        evaluate.run_cnn(_cnn_config(tmp_path), PHOTO_CONFIG, data_dir=data_dir, output_dir=out)
+
+
+def test_run_cnn_needs_checkpoints(
+    tmp_path: Path, fitted: tuple[BaselineExperimentConfig, Path, Path]
+) -> None:
+    _, data_dir, out = fitted
+    with pytest.raises(FileNotFoundError, match="Train first"):
+        evaluate.run_cnn(
+            _cnn_config(tmp_path, primary=False),
+            PHOTO_CONFIG,
+            data_dir=data_dir,
+            output_dir=out,
+            n_bootstrap=5,
+        )
 
 
 def test_run_needs_fitted_models(tmp_path: Path) -> None:

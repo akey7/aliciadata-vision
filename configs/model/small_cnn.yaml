@@ -1,0 +1,18 @@
+# The small CNN trained from scratch (baseline 5; docs/SYSTEM_ARCHITECTURE.md, section 7).
+# Schema: aliciadata_vision.models.networks.SmallCNNConfig.
+
+kind: small_cnn
+name: small_cnn
+# Must match the preprocessing's channels (configs/preprocess/grayscale.yaml).
+in_channels: 1
+# Four stages of two 3 x 3 conv-norm-ReLU layers and a 2 x 2 max pool:
+# 224 -> 112 -> 56 -> 28 -> 14, then global average pooling and a linear head.
+widths: [32, 64, 128, 256]
+# BatchNorm, with its running statistics recomputed before each validation pass
+# (training.bn_recalibration_images in the experiment config). History, all decided from
+# validation curves only (section 8): run 1, plain BatchNorm, jumped to one-class
+# predictions on many epochs; run 2, GroupNorm (norm: group, norm_groups: 8), left 4 of 5
+# seeds stuck at chance.
+norm: batch
+norm_groups: 8
+dropout: 0.2

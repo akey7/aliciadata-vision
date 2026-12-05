@@ -655,6 +655,19 @@ belong to training-time degradation, not to rendering.
   unconfirmed hypothesis. The test-split and photo results are in section 9 ("Baseline
   evaluation results").
 
+- **Small CNN (baseline 5, implemented 2026-12-04):** `aliciadata_vision.models.networks`,
+  config `configs/model/small_cnn.yaml`. Four stages of two 3 × 3 conv–BatchNorm–ReLU
+  layers and a 2 × 2 max pool (widths 32, 64, 128, 256), then global average pooling,
+  dropout 0.2, and a linear head with one logit. At 224 px the last feature map is 14 × 14.
+  Global average pooling makes the prediction largely independent of where the ring is.
+  Input: 1-channel grayscale at 224 px, values in [0, 1], no ImageNet normalization
+  (`configs/preprocess/grayscale.yaml`, otherwise identical to the shared default). The
+  same resolution as the pretrained backbones keeps the two comparable. Every network maps
+  `(B, C, H, W)` to logits `(B,)`; stage D2 adds the torchvision backbones as further
+  config kinds. The BatchNorm running statistics are recomputed before each validation
+  pass (section 8, "Normalization changes"). `norm: group` builds the GroupNorm version
+  tried in run 2.
+
 - **Transfer learning:** ImageNet-pretrained backbones from `torchvision.models` (e.g.
   ResNet-18/50, EfficientNet, ConvNeXt-Tiny), each under four regimes: frozen feature
   extractor + linear head, partial fine-tuning, full fine-tuning, and random initialization.
@@ -668,6 +681,87 @@ LR scheduling, optional gradient clipping, and mixed precision where the device 
 Device selection goes through one helper that tries CUDA, then MPS, then CPU. The best and
 last checkpoints store model and optimizer state, epoch, config hash, and metrics, and are
 loaded with `weights_only=True`.
+
+**Implementation (stage D1, 2026-12-04):** `aliciadata_vision.training.train`, driven by a
+CNN experiment config (`CNNExperimentConfig`, e.g. `configs/experiment/small_cnn_mixed.yaml`):
+
+- **One experiment = one network × several seeds** (5: 0–4). Each seed is a separate run.
+  The seed sets weight initialization, dropout, and data order (a seeded DataLoader
+  generator; workers seeded with `seed_worker`).
+- **Data:** train and validation images are filtered to the experiment's `train_styles`
+  (the depiction-style conditions below). The test split and the photos are never loaded.
+- **Loss and optimizer:** binary cross-entropy on the logit; AdamW (learning rate 0.001,
+  weight decay 0.0001), batch size 64, cosine learning-rate decay over at most 60 epochs.
+  Classes are balanced in every split, so no class weighting.
+- **Early stopping and selection:** after each epoch the validation split is scored. The
+  checkpoint with the highest validation balanced accuracy is kept (ties go to the earlier
+  epoch), and training stops after 10 epochs without improvement, but not before epoch 20
+  (`min_epochs`), so a run is not ended during an initial plateau.
+- **BatchNorm recalibration:** before each validation pass, every BatchNorm layer's
+  running statistics are recomputed on a fixed, seeded sample of 2,000 training images,
+  with the current weights and no gradients (`bn_recalibration_images`). Evaluation-mode
+  predictions then match the current weights instead of lagging averages. The saved
+  checkpoints contain the recomputed statistics, so later evaluation uses them too.
+- **Mixed precision:** float16 autocast with gradient scaling on CUDA only. MPS and CPU run
+  in float32, because MPS autocast coverage differs between ops and float16 on CPU is
+  slow.
+- **Determinism:** `training.deterministic: true` requests deterministic algorithms (off
+  by default on the GPU for speed, so GPU runs with the same seed can differ slightly).
+- **Not yet in stage D1:** training-time augmentation. The renders already vary in
+  rotation, mirroring, fonts, and line widths (section 6). The degradation augmentations
+  are stage F.
+- **Evaluation:** `aliciadata_vision.evaluation.evaluate` scores each seed's best
+  checkpoint once (section 9) and reports mean ± SD over seeds.
+
+**Pre-declared primary comparison (2026-12-04, before any CNN was trained or scored):**
+for the small CNN in the mixed condition, the seed-averaged photo balanced accuracy is
+compared with gradient boosting on HOG, the classical baseline with the best validation
+score. The test is a paired bootstrap over photos. Everything else is exploratory.
+
+**Normalization changes (2026-12-04 and 2026-12-05, decided from validation curves only).**
+Two training runs of `small_cnn_mixed` led to the current setup. All numbers come from the
+human's runs.
+
+**Run 1: plain BatchNorm.** Best validation balanced accuracies over seeds 0–4 were
+0.931, 0.927, 0.911, 0.925, and 0.817 (best epochs 23, 17, 10, 17, 5).
+
+- **What went wrong:** training loss fell smoothly, but validation jumped between about
+  0.9 and exactly 0.5 from one epoch to the next.
+  - On the 0.5 epochs, every validation image got the same class, and validation loss
+    rose to 15–75. ROC-AUC often stayed high (for example 0.93 at a 0.5 epoch), so the
+    images were still ranked well, but every score sat on one side of the threshold.
+  - Seed 4 stopped at epoch 15 because of ten such epochs in a row after its best.
+- **Most likely cause:** BatchNorm's train/eval mismatch. Training normalizes each batch
+  with its own statistics, evaluation with running averages that lag behind fast-changing
+  weights. The almost-uniform white inputs probably make it worse.
+- **Why it mattered:** selecting the "best epoch" on such noisy validation scores picks
+  lucky peaks.
+- **Decision 1:** switch to GroupNorm (8 groups per layer), which has no running
+  statistics.
+
+**Run 2: GroupNorm.** Best validation balanced accuracies over seeds 0–4 were 0.577,
+0.500, 0.500, 0.894, and 0.501 (best epochs 8, 1, 1, 54, 8).
+
+- **What went wrong:** in seeds 0, 1, 2, and 4, training loss stayed at about 0.693 (the
+  loss of a 50/50 guess) for every epoch, so the network never left its starting point,
+  and early stopping ended each run after 10 epochs. Seed 3 was stuck the same way until
+  about epoch 13, then learned steadily, with validation following training closely (no
+  drops to 0.5). Validation reached 0.894, ROC-AUC 0.96, at epoch 54 of 60.
+- **What it showed:** without running statistics the validation jumps disappeared, which
+  supports the run-1 diagnosis.
+- **Likely cause of the plateau:** GroupNorm standardizes each image separately. After the
+  ReLU, global average pooling then gives nearly the same value per channel for every
+  image, so at the start the head sees almost no difference between classes and gets
+  almost no gradient.
+- **Decision 2 (current setup):** return to BatchNorm, which learned quickly in run 1, and
+  remove its train/eval mismatch directly: recompute the running statistics on a fixed
+  sample of 2,000 training images before each validation pass. Also, early stopping
+  cannot end a run before epoch 20.
+
+**Clean changes:** both changes were decided from validation curves only. No CNN had been
+scored on the test split or the photos, and neither the run-1 nor the run-2 checkpoints
+were evaluated. All 5 seeds are retrained with the current config, and only those runs
+are evaluated.
 
 **Learning curves** train on nested subsets of the training molecules (50, 100, 250, 500,
 1,000, and all, about 1,960 per class in data version 2) with the same validation and test
@@ -859,6 +953,19 @@ Outputs (`output/evaluation/<experiment name>/`):
 The scoring is split from the metrics: `evaluate_scores` takes per-image probabilities, so
 the CNNs (stage D) reuse the same tables by supplying their own probabilities.
 
+**CNN experiments (stage D1):** each seed's best checkpoint is one model in the tables
+(`<experiment>_seed<n>`). Checkpoints are checked against the current image metadata
+(SHA-256), like the baselines. With `--baselines`, the classical baselines are scored on
+the same images, so all pairwise comparisons are paired. Two extra files:
+
+- `seed_summary.csv`: mean and SD (ddof = 1) over seeds of every metric, per dataset and
+  slice;
+- `primary.json`: the pre-declared primary comparison (section 8): the mean over seeds
+  of the photo balanced accuracy minus the named baseline's. Its 95% CI and p-value come
+  from a paired bootstrap that resamples photos and recomputes every seed's score and the
+  baseline's on each resample. It is one pre-declared test, so it is not corrected for
+  multiple comparisons.
+
 ### Baseline evaluation results (`baselines_chebi_v2`, 2026-12-04)
 
 The baselines selected in section 7 were scored once. There were 1,680 test images
@@ -1033,19 +1140,35 @@ sections. Unknown keys are errors, and loaded configs are immutable.
 
 ---
 
-## 12. Run directory layout (planned)
+## 12. Run directory layout
+
+Implemented for the baselines and the CNNs (stages B–D1). Every folder is written only
+when the human runs the scripts.
 
 ```
-output/<run_id>/
-├── config.resolved.yaml   # the fully resolved config
-├── environment.json       # Python, torch, torchvision, device, git commit, seed
-├── metrics/               # per-epoch and final metrics (CSV/JSON)
-├── checkpoints/           # best.pt, last.pt
-├── figures/
-└── photos/                # predictions table, attribution overlays, review sheet
+output/
+├── baselines/<experiment>/          # classical baselines (stage B)
+│   ├── grid_scores.csv, val_predictions.csv, summary.json
+│   └── models/<baseline>.pkl
+├── runs/<experiment>/seed_<seed>/   # one CNN run (stage D)
+│   ├── config.resolved.yaml         # experiment, network, preprocessing, data configs
+│   ├── environment.json             # Python and packages, device, git commit, seed
+│   ├── metrics.csv                  # one row per epoch
+│   ├── val_predictions.csv          # best epoch, per image
+│   ├── summary.json                 # best epoch and score, image counts, data hash
+│   └── checkpoints/best.pt, last.pt
+└── evaluation/
+    ├── photo_evaluations.csv        # append-only log of every photo evaluation
+    └── <experiment>/                # test-split and photo evaluation (section 9)
+        ├── predictions_test.csv, predictions_photos.csv
+        ├── metrics.csv, comparisons.csv, calibration.csv, gap.csv
+        ├── seed_summary.csv, primary.json   # CNN experiments only
+        ├── photo_index.csv
+        └── summary.json
 ```
 
-<!-- TODO: confirm once the training and evaluation code exists. -->
+Attribution overlays and the review sheet (stages E and F) will be added under
+`evaluation/<experiment>/`.
 
 ---
 

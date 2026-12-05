@@ -28,11 +28,25 @@ Writes ``output/evaluation/<experiment name>/``: ``predictions_test.csv``,
 ``output/evaluation/photo_evaluations.csv``, so all variants scored on the photos can be
 reported, not only the best.
 
+Two kinds of experiment:
+
+- **Classical baselines** (stage B): the fitted models in ``output/baselines/<name>/``.
+- **CNN experiments** (stage D): each seed's best checkpoint in
+  ``output/runs/<name>/seed_<seed>/``, one model per seed, optionally with the baselines
+  scored alongside (``--baselines``) so comparisons are paired. Adds ``seed_summary.csv``
+  (mean and SD over seeds) and, if the config declares one, ``primary.json`` (the
+  pre-declared primary comparison: the seed-averaged metric vs one baseline).
+
 Usage::
 
     uv run python -m aliciadata_vision.evaluation.evaluate \\
         --experiment configs/experiment/baselines.yaml \\
         --photos configs/photos/textbook.yaml
+
+    uv run python -m aliciadata_vision.evaluation.evaluate \\
+        --experiment configs/experiment/small_cnn_mixed.yaml \\
+        --photos configs/photos/textbook.yaml \\
+        --baselines configs/experiment/baselines.yaml
 """
 
 from __future__ import annotations
@@ -50,10 +64,17 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 import pandas as pd
+import yaml
 
 from aliciadata_vision.data.chebi import file_sha256
-from aliciadata_vision.data.config import load_data_config
-from aliciadata_vision.data.datasets import METADATA_FILE, TEST_SPLIT, load_image_metadata
+from aliciadata_vision.data.config import DataConfig, load_data_config
+from aliciadata_vision.data.datasets import (
+    METADATA_FILE,
+    TEST_SPLIT,
+    PhotoDataset,
+    SyntheticImageDataset,
+    load_image_metadata,
+)
 from aliciadata_vision.data.photos import (
     PhotoSetConfig,
     class_balance,
@@ -76,9 +97,13 @@ from aliciadata_vision.evaluation.metrics import (
     roc_auc,
 )
 from aliciadata_vision.models.baselines import BaselineSpec
+from aliciadata_vision.models.networks import NetworkConfig, build_network
 from aliciadata_vision.training.config import (
     BaselineExperimentConfig,
+    CNNExperimentConfig,
+    PrimaryComparison,
     load_baseline_config,
+    load_cnn_config,
     resolve_config_path,
 )
 from aliciadata_vision.training.fit_baselines import OUTPUT_SUBDIR as BASELINE_SUBDIR
@@ -87,6 +112,16 @@ from aliciadata_vision.training.fit_baselines import (
     compute_features,
     load_model,
 )
+from aliciadata_vision.training.train import (
+    BEST_CHECKPOINT,
+    CHECKPOINT_DIR,
+    load_checkpoint,
+    make_loader,
+    predict,
+    seed_dir,
+)
+from aliciadata_vision.training.train import OUTPUT_SUBDIR as RUNS_SUBDIR
+from aliciadata_vision.utils.device import get_device
 from aliciadata_vision.utils.paths import get_data_dir, get_output_dir
 from aliciadata_vision.utils.provenance import environment_summary, git_commit
 from aliciadata_vision.utils.seed import seed_everything
@@ -105,6 +140,8 @@ OUTPUT_FILES: tuple[str, ...] = (
     "photo_index.csv",
     "summary.json",
 )
+# Written by CNN evaluations only.
+CNN_OUTPUT_FILES: tuple[str, ...] = ("seed_summary.csv", "primary.json")
 TEST = "test"
 PHOTOS = "photos"
 ALL = "all"
@@ -514,6 +551,144 @@ def _append_registry(path: Path, rows: list[dict[str, Any]]) -> None:
     frame.to_csv(path, mode="a", header=not path.is_file(), index=False)
 
 
+@dataclass(frozen=True)
+class EvaluationData:
+    """The images every model is scored on, loaded once."""
+
+    folder: Path
+    data_config: DataConfig
+    metadata_sha256: str
+    test: pd.DataFrame
+    photos: pd.DataFrame
+
+
+def _out_dir(output_dir: Path, name: str, overwrite: bool) -> Path:
+    out_dir = output_dir / OUTPUT_SUBDIR / name
+    existing = [f for f in OUTPUT_FILES + CNN_OUTPUT_FILES if (out_dir / f).exists()]
+    if existing and not overwrite:
+        raise FileExistsError(f"{out_dir} already contains {existing}; use --overwrite")
+    return out_dir
+
+
+def load_evaluation_data(
+    data_config_path: Path, photo_config: PhotoSetConfig, data_dir: Path
+) -> EvaluationData:
+    """Load the synthetic test split (with slice columns) and index the photos.
+
+    Raises:
+        ValueError: If either set lacks a class.
+    """
+    data_config = load_data_config(resolve_config_path(data_config_path))
+    folder = data_dir / "processed" / data_config.name
+    metadata_sha256 = file_sha256(folder / METADATA_FILE)
+    metadata = load_image_metadata(folder)
+    test = metadata[metadata["split"] == TEST_SPLIT].reset_index(drop=True)
+    if {"smiles", "n_heteroatoms"} <= set(test.columns):
+        test = add_heteroatom_split(test)
+    else:
+        logger.warning("no smiles/n_heteroatoms columns: skipping the ring-heteroatom slices")
+    photos = index_photos(photo_root(photo_config, data_dir), photo_config)
+    for name, frame in ((TEST, test), (PHOTOS, photos)):
+        if frame["label"].nunique() < 2:
+            raise ValueError(f"the {name} set lacks a class")
+    return EvaluationData(folder, data_config, metadata_sha256, test, photos)
+
+
+def _baseline_scores(
+    config: BaselineExperimentConfig, data: EvaluationData, output_dir: Path
+) -> tuple[dict[str, FloatArray], dict[str, FloatArray], PreprocessConfig, dict[str, Any]]:
+    model_dir = output_dir / BASELINE_SUBDIR / config.name
+    baseline_summary = _check_baseline_run(model_dir, data.data_config.name, data.metadata_sha256)
+    test_paths = [data.folder / str(p) for p in data.test["file_path"]]
+    photo_paths = [Path(str(p)) for p in data.photos["file_path"]]
+    test_proba, photo_proba, preprocess_config = score_baselines(
+        config, model_dir, test_paths, photo_paths
+    )
+    return test_proba, photo_proba, preprocess_config, baseline_summary
+
+
+def _write_outputs(
+    out_dir: Path,
+    output_dir: Path,
+    experiment: str,
+    tables: EvaluationTables,
+    data: EvaluationData,
+    summary: dict[str, Any],
+    extra: dict[str, pd.DataFrame] | None = None,
+) -> None:
+    """Write the tables, the photo index, ``summary.json``, and the registry rows."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    tables.predictions_test.to_csv(out_dir / "predictions_test.csv", index=False)
+    tables.predictions_photos.to_csv(out_dir / "predictions_photos.csv", index=False)
+    tables.metrics.to_csv(out_dir / "metrics.csv", index=False)
+    tables.comparisons.to_csv(out_dir / "comparisons.csv", index=False)
+    tables.calibration.to_csv(out_dir / "calibration.csv", index=False)
+    tables.gap.to_csv(out_dir / "gap.csv", index=False)
+    data.photos.to_csv(out_dir / "photo_index.csv", index=False)
+    for file_name, frame in (extra or {}).items():
+        frame.to_csv(out_dir / file_name, index=False)
+    (out_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+
+    photo_all = tables.metrics[
+        (tables.metrics["dataset"] == PHOTOS) & (tables.metrics["slice"] == ALL)
+    ].to_dict(orient="records")
+    _append_registry(
+        output_dir / OUTPUT_SUBDIR / REGISTRY_FILE,
+        [
+            {
+                "evaluated_at": summary["evaluated_at"],
+                "experiment": experiment,
+                "model": row["model"],
+                "n_photos": int(row["n"]),
+                "balanced_accuracy": row["balanced_accuracy"],
+                "balanced_accuracy_ci_low": row["balanced_accuracy_ci_low"],
+                "balanced_accuracy_ci_high": row["balanced_accuracy_ci_high"],
+                "roc_auc": row["roc_auc"],
+                "git_commit": summary["git_commit"],
+            }
+            for row in photo_all
+        ],
+    )
+    for row in photo_all:
+        logger.info(
+            "%s on photos: balanced accuracy %.4f (95%% CI %.4f-%.4f)",
+            row["model"],
+            row["balanced_accuracy"],
+            row["balanced_accuracy_ci_low"],
+            row["balanced_accuracy_ci_high"],
+        )
+    logger.info("Wrote %s", out_dir)
+
+
+def _common_summary(
+    data: EvaluationData, models: list[str], gap: pd.DataFrame, n_bootstrap: int
+) -> dict[str, Any]:
+    return {
+        "dataset": data.data_config.name,
+        "data_version": data.data_config.data_version,
+        "metadata_sha256": data.metadata_sha256,
+        "photo_class_balance": class_balance(data.photos),
+        "test_class_balance": {
+            str(k): int(v) for k, v in data.test["label"].value_counts().sort_index().items()
+        },
+        "images": {TEST: len(data.test), PHOTOS: len(data.photos)},
+        "test_molecules": int(data.test["source_id"].nunique()),
+        "threshold": DEFAULT_THRESHOLD,
+        "primary_metric": PRIMARY_METRIC,
+        "bootstrap": {
+            "n": n_bootstrap,
+            "level": CI_LEVEL,
+            "test_groups": "source_id (molecule)",
+            "photo_groups": "image_id (single photo)",
+        },
+        "models": models,
+        "gap": gap.to_dict(orient="records"),
+        "evaluated_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        "git_commit": git_commit(),
+        "environment": environment_summary(),
+    }
+
+
 def run(
     config: BaselineExperimentConfig,
     photo_config: PhotoSetConfig,
@@ -533,121 +708,332 @@ def run(
         ValueError: If the test split or the photos lack a class, or the fitted models do
             not match the config or data.
     """
-    data_config = load_data_config(resolve_config_path(config.data_config))
-    out_dir = output_dir / OUTPUT_SUBDIR / config.name
-    existing = [name for name in OUTPUT_FILES if (out_dir / name).exists()]
-    if existing and not overwrite:
-        raise FileExistsError(f"{out_dir} already contains {existing}; use --overwrite")
-
+    out_dir = _out_dir(output_dir, config.name, overwrite)
     seed_everything(config.seed)
-    folder = data_dir / "processed" / data_config.name
-    metadata_sha256 = file_sha256(folder / METADATA_FILE)
-    model_dir = output_dir / BASELINE_SUBDIR / config.name
-    baseline_summary = _check_baseline_run(model_dir, data_config.name, metadata_sha256)
-
-    metadata = load_image_metadata(folder)
-    test = metadata[metadata["split"] == TEST_SPLIT].reset_index(drop=True)
-    if {"smiles", "n_heteroatoms"} <= set(test.columns):
-        test = add_heteroatom_split(test)
-    else:
-        logger.warning("no smiles/n_heteroatoms columns: skipping the ring-heteroatom slices")
-    photos = index_photos(photo_root(photo_config, data_dir), photo_config)
-    for name, frame in ((TEST, test), (PHOTOS, photos)):
-        if frame["label"].nunique() < 2:
-            raise ValueError(f"the {name} set lacks a class")
-
-    test_paths = [folder / str(p) for p in test["file_path"]]
-    photo_paths = [Path(str(p)) for p in photos["file_path"]]
-    test_proba, photo_proba, preprocess_config = score_baselines(
-        config, model_dir, test_paths, photo_paths
+    data = load_evaluation_data(config.data_config, photo_config, data_dir)
+    test_proba, photo_proba, preprocess_config, baseline_summary = _baseline_scores(
+        config, data, output_dir
     )
     tables = evaluate_scores(
-        test,
-        photos,
+        data.test,
+        data.photos,
         test_proba,
         photo_proba,
         run_id=config.name,
         n_bootstrap=n_bootstrap,
         seed=config.seed,
     )
-
-    out_dir.mkdir(parents=True, exist_ok=True)
-    tables.predictions_test.to_csv(out_dir / "predictions_test.csv", index=False)
-    tables.predictions_photos.to_csv(out_dir / "predictions_photos.csv", index=False)
-    tables.metrics.to_csv(out_dir / "metrics.csv", index=False)
-    tables.comparisons.to_csv(out_dir / "comparisons.csv", index=False)
-    tables.calibration.to_csv(out_dir / "calibration.csv", index=False)
-    tables.gap.to_csv(out_dir / "gap.csv", index=False)
-    photos.to_csv(out_dir / "photo_index.csv", index=False)
-
-    commit = git_commit()
-    evaluated_at = datetime.now(UTC).isoformat(timespec="seconds")
-    summary: dict[str, Any] = {
+    summary = {
         "experiment": config.name,
         "model_family": "classical_baselines",
-        "model_dir": str(model_dir),
+        "model_dir": str(output_dir / BASELINE_SUBDIR / config.name),
         "selection_split": baseline_summary.get("selection_split"),
-        "dataset": data_config.name,
-        "data_version": data_config.data_version,
-        "metadata_sha256": metadata_sha256,
         "photo_set": photo_config.name,
-        "photo_sources": list(photo_config.sources),
-        "photo_class_balance": class_balance(photos),
-        "test_class_balance": {
-            str(k): int(v) for k, v in test["label"].value_counts().sort_index().items()
-        },
-        "images": {TEST: len(test), PHOTOS: len(photos)},
-        "test_molecules": int(test["source_id"].nunique()),
-        "threshold": DEFAULT_THRESHOLD,
-        "primary_metric": PRIMARY_METRIC,
         "primary_comparison": None,  # none pre-declared: all comparisons are exploratory
-        "bootstrap": {
-            "n": n_bootstrap,
-            "level": CI_LEVEL,
-            "test_groups": "source_id (molecule)",
-            "photo_groups": "image_id (single photo)",
-        },
-        "models": list(test_proba),
-        "gap": tables.gap.to_dict(orient="records"),
+        **_common_summary(data, list(test_proba), tables.gap, n_bootstrap),
+        "photo_sources": list(photo_config.sources),
         "seed": config.seed,
-        "evaluated_at": evaluated_at,
-        "git_commit": commit,
-        "environment": environment_summary(),
         "config": config.model_dump(mode="json"),
         "preprocess_config": preprocess_config.model_dump(mode="json"),
     }
-    (out_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
-
-    photo_all = tables.metrics[
-        (tables.metrics["dataset"] == PHOTOS) & (tables.metrics["slice"] == ALL)
-    ]
-    _append_registry(
-        output_dir / OUTPUT_SUBDIR / REGISTRY_FILE,
-        [
-            {
-                "evaluated_at": evaluated_at,
-                "experiment": config.name,
-                "model": row["model"],
-                "n_photos": int(row["n"]),
-                "balanced_accuracy": row["balanced_accuracy"],
-                "balanced_accuracy_ci_low": row["balanced_accuracy_ci_low"],
-                "balanced_accuracy_ci_high": row["balanced_accuracy_ci_high"],
-                "roc_auc": row["roc_auc"],
-                "git_commit": commit,
-            }
-            for row in photo_all.to_dict(orient="records")
-        ],
-    )
-    for row in photo_all.to_dict(orient="records"):
-        logger.info(
-            "%s on photos: balanced accuracy %.4f (95%% CI %.4f-%.4f)",
-            row["model"],
-            row["balanced_accuracy"],
-            row["balanced_accuracy_ci_low"],
-            row["balanced_accuracy_ci_high"],
-        )
-    logger.info("Wrote %s", out_dir)
+    _write_outputs(out_dir, output_dir, config.name, tables, data, summary)
     return tables
+
+
+# ---------------------------------------------------------------------------------------
+# CNN experiments
+# ---------------------------------------------------------------------------------------
+
+
+def cnn_model_name(experiment: str, seed: int) -> str:
+    """Name of one seed's model in the evaluation tables."""
+    return f"{experiment}_seed{seed}"
+
+
+def score_cnn_runs(
+    config: CNNExperimentConfig, data: EvaluationData, output_dir: Path
+) -> tuple[dict[str, FloatArray], dict[str, FloatArray], PreprocessConfig]:
+    """Score each seed's best checkpoint on the test split and the photos.
+
+    Returns:
+        Test and photo probabilities (model name -> array, in seed order) and the
+        preprocessing used.
+
+    Raises:
+        FileNotFoundError: If a seed has no best checkpoint.
+        ValueError: If a checkpoint belongs to another experiment, was trained on different
+            image metadata, or the seeds used different preprocessing.
+    """
+    checkpoints: dict[int, dict[str, Any]] = {}
+    for seed in config.seeds:
+        path = seed_dir(output_dir, config.name, seed) / CHECKPOINT_DIR / BEST_CHECKPOINT
+        if not path.is_file():
+            raise FileNotFoundError(
+                f"{path} not found. Train first: uv run python -m "
+                "aliciadata_vision.training.train --config <experiment config>"
+            )
+        checkpoint = load_checkpoint(path)
+        if checkpoint.get("experiment") != config.name or checkpoint.get("seed") != seed:
+            raise ValueError(f"{path} belongs to another experiment or seed")
+        if checkpoint.get("metadata_sha256") != data.metadata_sha256:
+            raise ValueError(
+                f"the image metadata changed since {path} was trained; retrain before evaluating"
+            )
+        checkpoints[seed] = checkpoint
+    preprocess_dumps = {
+        json.dumps(c["preprocess_config"], sort_keys=True) for c in checkpoints.values()
+    }
+    if len(preprocess_dumps) != 1:
+        raise ValueError(f"the seeds of {config.name} used different preprocessing")
+    preprocess_config = PreprocessConfig.model_validate(
+        next(iter(checkpoints.values()))["preprocess_config"]
+    )
+    preprocessor = Preprocessor(preprocess_config)
+    device = get_device(config.training.device)
+    loader_args: dict[str, Any] = {
+        "batch_size": config.training.batch_size,
+        "shuffle": False,
+        "seed": config.seeds[0],
+        "num_workers": config.training.num_workers,
+        "device": device,
+    }
+    test_set = SyntheticImageDataset(
+        data.folder, TEST_SPLIT, preprocessor, allow_test=True, metadata=data.test
+    )
+    loaders = {
+        TEST: make_loader(test_set, **loader_args),
+        PHOTOS: make_loader(PhotoDataset(data.photos, preprocessor), **loader_args),
+    }
+    expected = {TEST: data.test["label"], PHOTOS: data.photos["label"]}
+
+    test_proba: dict[str, FloatArray] = {}
+    photo_proba: dict[str, FloatArray] = {}
+    for seed, checkpoint in checkpoints.items():
+        network = build_network(NetworkConfig.model_validate(checkpoint["network_config"]))
+        network.load_state_dict(checkpoint["model_state"])
+        network.to(device)
+        name = cnn_model_name(config.name, seed)
+        logger.info("Scoring %s (best epoch %s)", name, checkpoint.get("epoch"))
+        for dataset, out in ((TEST, test_proba), (PHOTOS, photo_proba)):
+            y, proba, _ = predict(network, loaders[dataset], device)
+            if not np.array_equal(y, np.asarray(expected[dataset], dtype=np.int64)):
+                raise RuntimeError(f"{dataset} images were scored out of order")
+            out[name] = proba
+    return test_proba, photo_proba, preprocess_config
+
+
+SUMMARY_METRICS: tuple[str, ...] = (
+    "balanced_accuracy",
+    "accuracy",
+    "roc_auc",
+    "pr_auc",
+    "f1",
+    "mcc",
+    "ece",
+)
+
+
+def seed_summary(metrics: pd.DataFrame, experiment: str, models: Sequence[str]) -> pd.DataFrame:
+    """Mean and SD (ddof = 1) over seeds of each metric, per dataset and slice."""
+    rows = metrics[metrics["model"].isin(list(models))]
+    out: list[dict[str, Any]] = []
+    for (dataset, slice_name), group in rows.groupby(["dataset", "slice"], sort=False):
+        row: dict[str, Any] = {
+            "experiment": experiment,
+            "dataset": dataset,
+            "slice": slice_name,
+            "n_seeds": len(group),
+        }
+        for metric in SUMMARY_METRICS:
+            values = group[metric].astype(float)
+            row[f"{metric}_mean"] = float(values.mean())
+            row[f"{metric}_sd"] = float(values.std(ddof=1)) if len(values) > 1 else float("nan")
+        out.append(row)
+    return pd.DataFrame(out)
+
+
+def primary_comparison_result(
+    comparison: PrimaryComparison,
+    data: EvaluationData,
+    seed_proba: dict[str, FloatArray],
+    baseline_proba: FloatArray,
+    *,
+    experiment: str,
+    n_bootstrap: int,
+    seed: int,
+) -> dict[str, Any]:
+    """The pre-declared primary comparison: seed-averaged metric vs one baseline.
+
+    A paired bootstrap over the same resamples: each resample computes the mean over seeds
+    of the experiment's balanced accuracy minus the baseline's. One pre-declared test, so
+    no multiple-comparison correction.
+    """
+    frame = data.photos if comparison.dataset == PHOTOS else data.test
+    y = np.asarray(frame["label"], dtype=np.int64)
+    groups = list(frame["image_id"] if comparison.dataset == PHOTOS else frame["source_id"])
+    samples = bootstrap_samples(groups, n_bootstrap=n_bootstrap, seed=seed)
+    preds = [_predict(p) for p in seed_proba.values()]
+    baseline_pred = _predict(baseline_proba)
+
+    def experiment_statistic(rows: IntArray) -> float:
+        return float(np.mean([balanced_accuracy(y[rows], p[rows]) for p in preds]))
+
+    def baseline_statistic(rows: IntArray) -> float:
+        return balanced_accuracy(y[rows], baseline_pred[rows])
+
+    every_row = np.arange(len(y), dtype=np.int64)
+    per_seed = [balanced_accuracy(y, p) for p in preds]
+    difference = paired_bootstrap_difference(
+        samples, experiment_statistic, baseline_statistic, CI_LEVEL
+    )
+    return {
+        "experiment": experiment,
+        "baseline": comparison.baseline,
+        "dataset": comparison.dataset,
+        "metric": comparison.metric,
+        "n_seeds": len(preds),
+        "experiment_mean": experiment_statistic(every_row),
+        "experiment_sd": float(np.std(per_seed, ddof=1)) if len(preds) > 1 else float("nan"),
+        "experiment_per_seed": per_seed,
+        "baseline_value": baseline_statistic(every_row),
+        "difference": experiment_statistic(every_row) - baseline_statistic(every_row),
+        "difference_ci_low": difference["ci_low"],
+        "difference_ci_high": difference["ci_high"],
+        "p_value": difference["p_value"],
+        "n_bootstrap": n_bootstrap,
+        "note": "pre-declared primary comparison; a single test, not multiplicity-corrected",
+    }
+
+
+def run_cnn(
+    config: CNNExperimentConfig,
+    photo_config: PhotoSetConfig,
+    *,
+    data_dir: Path,
+    output_dir: Path,
+    baselines: BaselineExperimentConfig | None = None,
+    n_bootstrap: int = DEFAULT_N_BOOTSTRAP,
+    overwrite: bool = False,
+) -> EvaluationTables:
+    """Evaluate every seed of a CNN experiment (and optionally the baselines alongside).
+
+    The baselines, when given, are scored on the same images so the pairwise comparisons
+    and the primary comparison are paired. Writes ``output/evaluation/<config.name>/``: the
+    same files as :func:`run`, plus ``seed_summary.csv`` (mean and SD over seeds) and, if a
+    primary comparison is declared, ``primary.json``.
+
+    Raises:
+        FileExistsError: If outputs exist and ``overwrite`` is False.
+        ValueError: If the primary comparison needs baselines that were not given, or the
+            checkpoints or baselines do not match the data.
+    """
+    primary = config.primary_comparison
+    if primary is not None:
+        if baselines is None:
+            raise ValueError(
+                f"{config.name} declares a primary comparison with {primary.baseline!r}; "
+                "pass --baselines <baseline experiment config>"
+            )
+        if primary.baseline not in [spec.name for spec in baselines.baselines]:
+            raise ValueError(f"baseline {primary.baseline!r} is not in {baselines.name}")
+    out_dir = _out_dir(output_dir, config.name, overwrite)
+    bootstrap_seed = config.seeds[0]
+    seed_everything(bootstrap_seed)
+    data = load_evaluation_data(config.data_config, photo_config, data_dir)
+    if baselines is not None:
+        baseline_data = load_data_config(resolve_config_path(baselines.data_config))
+        if baseline_data.name != data.data_config.name:
+            raise ValueError(
+                f"the baselines use dataset {baseline_data.name!r}, the CNN "
+                f"{data.data_config.name!r}"
+            )
+
+    cnn_test, cnn_photo, preprocess_config = score_cnn_runs(config, data, output_dir)
+    test_proba, photo_proba = dict(cnn_test), dict(cnn_photo)
+    baseline_preprocess: dict[str, Any] | None = None
+    if baselines is not None:
+        b_test, b_photo, b_preprocess, _ = _baseline_scores(baselines, data, output_dir)
+        test_proba.update(b_test)
+        photo_proba.update(b_photo)
+        baseline_preprocess = b_preprocess.model_dump(mode="json")
+
+    tables = evaluate_scores(
+        data.test,
+        data.photos,
+        test_proba,
+        photo_proba,
+        run_id=config.name,
+        n_bootstrap=n_bootstrap,
+        seed=bootstrap_seed,
+    )
+    seeds_table = seed_summary(tables.metrics, config.name, list(cnn_test))
+    primary_result: dict[str, Any] | None = None
+    if primary is not None:
+        scores = photo_proba if primary.dataset == PHOTOS else test_proba
+        primary_result = primary_comparison_result(
+            primary,
+            data,
+            {name: scores[name] for name in cnn_test},
+            scores[primary.baseline],
+            experiment=config.name,
+            n_bootstrap=n_bootstrap,
+            seed=bootstrap_seed + 4000,
+        )
+    cnn_gap = tables.gap[tables.gap["model"].isin(list(cnn_test))]["gap"]
+    summary = {
+        "experiment": config.name,
+        "model_family": "cnn",
+        "seeds": list(config.seeds),
+        "train_styles": list(config.train_styles) if config.train_styles else None,
+        "runs_dir": str(output_dir / RUNS_SUBDIR / config.name),
+        "selection_split": "val",
+        "baselines": baselines.name if baselines is not None else None,
+        "photo_set": photo_config.name,
+        "primary_comparison": primary_result,
+        **_common_summary(data, list(test_proba), tables.gap, n_bootstrap),
+        "photo_sources": list(photo_config.sources),
+        "gap_over_seeds": {
+            "mean": float(cnn_gap.mean()),
+            "sd": float(cnn_gap.std(ddof=1)) if len(cnn_gap) > 1 else float("nan"),
+        },
+        "bootstrap_seed": bootstrap_seed,
+        "config": config.model_dump(mode="json"),
+        "preprocess_config": preprocess_config.model_dump(mode="json"),
+        "baseline_preprocess_config": baseline_preprocess,
+    }
+    if primary_result is not None:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / "primary.json").write_text(
+            json.dumps(primary_result, indent=2) + "\n", encoding="utf-8"
+        )
+        logger.info(
+            "Primary: %s mean %s %.4f vs %s %.4f, difference %.4f (95%% CI %.4f-%.4f), p %.4f",
+            config.name,
+            primary.metric if primary is not None else "",
+            primary_result["experiment_mean"],
+            primary_result["baseline"],
+            primary_result["baseline_value"],
+            primary_result["difference"],
+            primary_result["difference_ci_low"],
+            primary_result["difference_ci_high"],
+            primary_result["p_value"],
+        )
+    _write_outputs(
+        out_dir,
+        output_dir,
+        config.name,
+        tables,
+        data,
+        summary,
+        extra={"seed_summary.csv": seeds_table},
+    )
+    return tables
+
+
+def _is_baseline_config(path: Path) -> bool:
+    with path.open(encoding="utf-8") as handle:
+        raw = yaml.safe_load(handle)
+    return isinstance(raw, dict) and "baselines" in raw
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -656,9 +1042,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         description="Evaluate frozen models on the synthetic test split and the photos."
     )
     parser.add_argument(
-        "--experiment", required=True, type=Path, help="Experiment config YAML (baselines)."
+        "--experiment",
+        required=True,
+        type=Path,
+        help="Experiment config YAML: classical baselines or a CNN experiment.",
     )
     parser.add_argument("--photos", required=True, type=Path, help="Photo-set config YAML.")
+    parser.add_argument(
+        "--baselines",
+        type=Path,
+        help="CNN experiments only: baseline experiment config to score alongside (needed "
+        "for a declared primary comparison).",
+    )
     parser.add_argument(
         "--n-bootstrap",
         type=int,
@@ -670,14 +1065,28 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.n_bootstrap < 1:
         parser.error("--n-bootstrap must be at least 1")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    run(
-        load_baseline_config(args.experiment),
-        load_photo_config(args.photos),
-        data_dir=get_data_dir(),
-        output_dir=get_output_dir(),
-        n_bootstrap=args.n_bootstrap,
-        overwrite=args.overwrite,
-    )
+    photo_config = load_photo_config(args.photos)
+    if _is_baseline_config(args.experiment):
+        if args.baselines is not None:
+            parser.error("--baselines is only for CNN experiments")
+        run(
+            load_baseline_config(args.experiment),
+            photo_config,
+            data_dir=get_data_dir(),
+            output_dir=get_output_dir(),
+            n_bootstrap=args.n_bootstrap,
+            overwrite=args.overwrite,
+        )
+    else:
+        run_cnn(
+            load_cnn_config(args.experiment),
+            photo_config,
+            data_dir=get_data_dir(),
+            output_dir=get_output_dir(),
+            baselines=load_baseline_config(args.baselines) if args.baselines else None,
+            n_bootstrap=args.n_bootstrap,
+            overwrite=args.overwrite,
+        )
     return 0
 
 

@@ -1,0 +1,290 @@
+"""Tests for CNN training. A tiny stand-in dataset is built in tmp_path only; CPU only."""
+
+import json
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+import torch
+import yaml
+from PIL import Image
+from pydantic import ValidationError
+from torch.utils.data import DataLoader, TensorDataset
+
+from aliciadata_vision.models.networks import SmallCNNConfig, build_network
+from aliciadata_vision.training import train as train_module
+from aliciadata_vision.training.config import CNNExperimentConfig, load_cnn_config
+from aliciadata_vision.training.train import (
+    filter_styles,
+    load_checkpoint,
+    recalibrate_batch_norm,
+    run,
+    seed_dir,
+)
+from aliciadata_vision.utils.paths import find_project_root
+
+
+def _image(path: Path, label: int) -> None:
+    """Positives: a black block at the top left; negatives: at the bottom right."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    image = Image.new("L", (32, 32), 255)
+    image.paste(0, (2, 2, 14, 14) if label == 1 else (18, 18, 30, 30))
+    image.save(path)
+
+
+def _dataset(data_dir: Path) -> Path:
+    folder = data_dir / "processed" / "tiny"
+    rows = []
+    for split, per_class in (("train", 8), ("val", 4), ("test", 2)):
+        for label in (0, 1):
+            for i in range(per_class):
+                image_id = f"{split}_{label}_{i}"
+                file_path = f"images/{image_id}.png"
+                if split != "test":  # test images are never written: reading one would fail
+                    _image(folder / file_path, label)
+                rows.append(
+                    {
+                        "image_id": image_id,
+                        "file_path": file_path,
+                        "source_id": f"M:{split}_{label}_{i // 2}",
+                        "label": label,
+                        "split": split,
+                        "aromatic_style": "circle" if i % 2 else "kekule",
+                        "regions_json": '{"image_size":[32,32],"regions":[]}',
+                    }
+                )
+    pd.DataFrame(rows).to_csv(folder / "image_metadata.csv", index=False)
+    return folder
+
+
+def _config(tmp_path: Path, **overrides: object) -> CNNExperimentConfig:
+    data_config = tmp_path / "data.yaml"
+    data_config.write_text(
+        yaml.safe_dump(
+            {
+                "name": "tiny",
+                "data_version": "2",
+                "seed": 0,
+                "source": {"path": "raw/x.sdf.gz", "release": "t", "id_property": "ChEBI ID"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    preprocess = tmp_path / "preprocess.yaml"
+    preprocess.write_text("image_size: 32\nchannels: 1\nnormalize: none\n", encoding="utf-8")
+    network = tmp_path / "network.yaml"
+    network.write_text(
+        "kind: small_cnn\nin_channels: 1\nwidths: [4, 8]\nnorm_groups: 4\n", encoding="utf-8"
+    )
+    raw: dict[str, object] = {
+        "name": "unit_cnn",
+        "seeds": [0, 1],
+        "data_config": str(data_config),
+        "preprocess_config": str(preprocess),
+        "network_config": str(network),
+        "train_styles": ["kekule", "circle"],
+        "training": {
+            "device": "cpu",
+            "batch_size": 4,
+            "max_epochs": 3,
+            "early_stopping_patience": 2,
+            "learning_rate": 0.01,
+            "num_workers": 0,
+        },
+    }
+    raw.update(overrides)
+    return CNNExperimentConfig.model_validate(raw)
+
+
+def test_run_writes_outputs_without_touching_test(tmp_path: Path) -> None:
+    data_dir, out = tmp_path / "data", tmp_path / "output"
+    _dataset(data_dir)
+    summaries = run(_config(tmp_path), data_dir=data_dir, output_dir=out)
+    assert [s["seed"] for s in summaries] == [0, 1]
+
+    run_dir = seed_dir(out, "unit_cnn", 0)
+    for name in (
+        "config.resolved.yaml",
+        "environment.json",
+        "metrics.csv",
+        "val_predictions.csv",
+        "summary.json",
+        "checkpoints/best.pt",
+        "checkpoints/last.pt",
+    ):
+        assert (run_dir / name).is_file(), name
+
+    summary = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
+    assert summary["test_split_used"] is False
+    assert summary["photos_used"] is False
+    assert summary["images"] == {"train": 16, "val": 8}
+    assert summary["molecules"] == {"train": 8, "val": 4}
+    assert 1 <= summary["best_epoch"] <= summary["epochs_run"] <= 3
+
+    metrics = pd.read_csv(run_dir / "metrics.csv")
+    assert list(metrics["epoch"]) == list(range(1, summary["epochs_run"] + 1))
+    assert metrics["val_balanced_accuracy"].max() == summary["best_val_balanced_accuracy"]
+
+    predictions = pd.read_csv(run_dir / "val_predictions.csv")
+    assert len(predictions) == 8
+    assert predictions["probability"].between(0, 1).all()
+
+    checkpoint = load_checkpoint(run_dir / "checkpoints" / "best.pt")
+    assert checkpoint["epoch"] == summary["best_epoch"]
+    assert checkpoint["experiment"] == "unit_cnn" and checkpoint["seed"] == 0
+    assert checkpoint["network_config"]["widths"] == [4, 8]
+    assert checkpoint["config_hash"] == summary["config_hash"]
+    assert "model_state" in checkpoint and "optimizer_state" in checkpoint
+
+
+def test_run_records_one_commit_for_all_seeds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A commit made while training runs must not show up in the later seeds' records.
+    commits = iter(["first", "second", "third"])
+    monkeypatch.setattr(train_module, "git_commit", lambda: next(commits))
+    data_dir, out = tmp_path / "data", tmp_path / "output"
+    _dataset(data_dir)
+    summaries = run(_config(tmp_path), data_dir=data_dir, output_dir=out)
+    assert [s["git_commit"] for s in summaries] == ["first", "first"]
+    for seed in (0, 1):
+        environment = json.loads(
+            (seed_dir(out, "unit_cnn", seed) / "environment.json").read_text(encoding="utf-8")
+        )
+        assert environment["git_commit"] == "first"
+
+
+def test_same_seed_reproduces(tmp_path: Path) -> None:
+    data_dir, out = tmp_path / "data", tmp_path / "output"
+    _dataset(data_dir)
+    config = _config(tmp_path, seeds=[3])
+    run(config, data_dir=data_dir, output_dir=out)
+    first = pd.read_csv(seed_dir(out, "unit_cnn", 3) / "metrics.csv")
+    run(config, data_dir=data_dir, output_dir=out, overwrite=True)
+    second = pd.read_csv(seed_dir(out, "unit_cnn", 3) / "metrics.csv")
+    for column in ("train_loss", "val_loss"):
+        np.testing.assert_allclose(first[column], second[column], rtol=1e-5)
+
+
+def test_train_styles_filter(tmp_path: Path) -> None:
+    data_dir, out = tmp_path / "data", tmp_path / "output"
+    _dataset(data_dir)
+    summaries = run(
+        _config(tmp_path, train_styles=["kekule"], seeds=[0]), data_dir=data_dir, output_dir=out
+    )
+    assert summaries[0]["images"] == {"train": 8, "val": 4}
+    assert summaries[0]["train_styles"] == ["kekule"]
+
+
+def test_recalibrate_batch_norm_replaces_stale_statistics() -> None:
+    torch.manual_seed(0)
+    model = build_network(SmallCNNConfig(widths=(4, 8), dropout=0.0))
+    layers = [m for m in model.modules() if isinstance(m, torch.nn.BatchNorm2d)]
+    for layer in layers:  # stale, wildly wrong running statistics
+        layer.running_mean.fill_(100.0)
+        layer.running_var.fill_(1e-4)
+    images = torch.rand(32, 1, 16, 16)
+    loader = DataLoader(TensorDataset(images, torch.zeros(32, dtype=torch.long)), batch_size=32)
+    model.eval()
+
+    assert recalibrate_batch_norm(model, loader, torch.device("cpu")) == 32
+    assert not model.training  # mode restored
+    assert all(layer.momentum == 0.1 for layer in layers)  # momentum restored
+    with torch.no_grad():
+        first_conv_out = model.features[0][0](images)
+        torch.testing.assert_close(layers[0].running_mean, first_conv_out.mean(dim=(0, 2, 3)))
+        eval_out = model(images)
+        model.train()
+        train_out = model(images)
+    # One batch: evaluation now matches training mode (up to unbiased vs biased variance).
+    torch.testing.assert_close(eval_out, train_out, rtol=1e-3, atol=1e-4)
+
+
+def test_recalibrate_batch_norm_ignores_group_norm() -> None:
+    model = build_network(SmallCNNConfig(widths=(4, 8), norm="group", norm_groups=4))
+    before = {k: v.clone() for k, v in model.state_dict().items()}
+    loader = DataLoader(TensorDataset(torch.rand(4, 1, 16, 16), torch.zeros(4)), batch_size=4)
+    assert recalibrate_batch_norm(model, loader, torch.device("cpu")) == 0
+    for key, value in model.state_dict().items():
+        torch.testing.assert_close(value, before[key])
+
+
+def test_min_epochs_delays_early_stopping(tmp_path: Path) -> None:
+    data_dir, out = tmp_path / "data", tmp_path / "output"
+    _dataset(data_dir)
+    training = {
+        "device": "cpu",
+        "batch_size": 4,
+        "max_epochs": 6,
+        "min_epochs": 5,
+        "early_stopping_patience": 1,
+        "num_workers": 0,
+    }
+    summaries = run(
+        _config(tmp_path, seeds=[0], training=training), data_dir=data_dir, output_dir=out
+    )
+    assert summaries[0]["epochs_run"] >= 5
+
+
+def test_filter_styles_errors() -> None:
+    frame = pd.DataFrame({"aromatic_style": ["kekule", "circle"], "x": [1, 2]})
+    assert filter_styles(frame, None) is frame
+    assert list(filter_styles(frame, ["circle"])["x"]) == [2]
+    with pytest.raises(ValueError, match="no images"):
+        filter_styles(frame, ["dashed"])
+    with pytest.raises(ValueError, match="aromatic_style"):
+        filter_styles(frame[["x"]], ["kekule"])
+
+
+def test_run_refuses_to_overwrite_and_checks_seeds(tmp_path: Path) -> None:
+    data_dir, out = tmp_path / "data", tmp_path / "output"
+    _dataset(data_dir)
+    config = _config(tmp_path, seeds=[0])
+    run(config, data_dir=data_dir, output_dir=out)
+    with pytest.raises(FileExistsError, match="--overwrite"):
+        run(config, data_dir=data_dir, output_dir=out)
+    with pytest.raises(ValueError, match="not in the config"):
+        run(config, data_dir=data_dir, output_dir=out, seeds=[7])
+
+
+def test_channel_mismatch_rejected(tmp_path: Path) -> None:
+    data_dir = tmp_path / "data"
+    _dataset(data_dir)
+    config = _config(tmp_path, seeds=[0])
+    (tmp_path / "preprocess.yaml").write_text("image_size: 32\n", encoding="utf-8")  # 3 channels
+    with pytest.raises(ValueError, match="channel"):
+        run(config, data_dir=data_dir, output_dir=tmp_path / "output")
+
+
+def test_config_validation(tmp_path: Path) -> None:
+    with pytest.raises(ValidationError, match="unique"):
+        _config(tmp_path, seeds=[1, 1])
+    with pytest.raises(ValidationError):
+        _config(tmp_path, train_styles=[])
+    with pytest.raises(ValidationError):
+        _config(tmp_path, training={"batch_size": 0})
+    with pytest.raises(ValidationError, match="min_epochs"):
+        _config(tmp_path, training={"max_epochs": 3, "min_epochs": 4})
+
+
+def test_repository_cnn_configs() -> None:
+    root = find_project_root() / "configs" / "experiment"
+    styles = {}
+    for condition in ("mixed", "kekule", "circle"):
+        config = load_cnn_config(root / f"small_cnn_{condition}.yaml")
+        assert config.seeds == (0, 1, 2, 3, 4)
+        assert config.training.min_epochs == 20
+        assert config.training.bn_recalibration_images == 2000
+        styles[condition] = config.train_styles
+        primary = config.primary_comparison
+        if condition == "mixed":
+            assert primary is not None
+            assert (primary.baseline, primary.dataset) == ("hgb_hog", "photos")
+        else:
+            assert primary is None
+    assert styles == {
+        "mixed": ("kekule", "circle"),
+        "kekule": ("kekule",),
+        "circle": ("circle",),
+    }
