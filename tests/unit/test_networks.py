@@ -34,18 +34,19 @@ def test_parameter_count_grows_with_width() -> None:
     assert 0 < small < large
 
 
-def test_group_norm_is_the_default_and_batch_norm_is_available() -> None:
-    group = build_network(SmallCNNConfig(widths=(4, 8), norm_groups=4))
-    batch = build_network(SmallCNNConfig(widths=(4, 8), norm="batch"))
+def test_batch_norm_is_the_default_and_group_norm_is_available() -> None:
+    batch = build_network(SmallCNNConfig(widths=(4, 8)))
+    group = build_network(SmallCNNConfig(widths=(4, 8), norm="group", norm_groups=4))
+    assert any(isinstance(m, torch.nn.BatchNorm2d) for m in batch.modules())
     assert any(isinstance(m, torch.nn.GroupNorm) for m in group.modules())
     assert not any(isinstance(m, torch.nn.BatchNorm2d) for m in group.modules())
-    assert any(isinstance(m, torch.nn.BatchNorm2d) for m in batch.modules())
 
 
 def test_group_norm_same_output_in_train_and_eval_mode() -> None:
     # No running statistics: without dropout, training and evaluation mode agree exactly.
     torch.manual_seed(0)
-    model = build_network(SmallCNNConfig(widths=(4, 8), norm_groups=4, dropout=0.0))
+    config = SmallCNNConfig(widths=(4, 8), norm="group", norm_groups=4, dropout=0.0)
+    model = build_network(config)
     images = torch.rand(4, 1, 32, 32)
     model.train()
     trained = model(images)
@@ -57,7 +58,7 @@ def test_group_norm_same_output_in_train_and_eval_mode() -> None:
 
 def test_norm_groups_must_divide_widths() -> None:
     with pytest.raises(ValidationError, match="does not divide"):
-        SmallCNNConfig(widths=(4, 12), norm_groups=8)
+        SmallCNNConfig(widths=(4, 12), norm="group", norm_groups=8)
     SmallCNNConfig(widths=(4, 12), norm="batch", norm_groups=8)  # ignored for batch norm
 
 
@@ -76,7 +77,7 @@ def test_repository_network_config() -> None:
     config = load_network_config(find_project_root() / "configs" / "model" / "small_cnn.yaml")
     assert config.in_channels == 1
     assert config.widths == (32, 64, 128, 256)
-    assert (config.norm, config.norm_groups) == ("group", 8)
+    assert config.norm == "batch"
     model = build_network(config)
     model.eval()
     assert model(torch.zeros(1, 1, 224, 224)).shape == (1,)

@@ -32,13 +32,16 @@ class SmallCNNConfig(BaseModel):
         widths: Output channels of each stage. Each stage is two 3 x 3 conv-norm-ReLU layers
             and a 2 x 2 max pool, so the input side must be divisible by
             ``2 ** len(widths)`` (224 with 4 stages gives 14 x 14 feature maps).
-        norm: Normalization after each conv. ``group`` (GroupNorm, the default since
-            2026-12-04) behaves identically in training and evaluation. ``batch``
-            (BatchNorm) normalizes with batch statistics in training but running averages
-            in evaluation; with this model and data that mismatch made validation
-            predictions collapse to one class on many epochs (docs/SYSTEM_ARCHITECTURE.md,
-            section 8). Kept so the first runs can be reproduced.
-        norm_groups: Channel groups per GroupNorm layer; must divide every width.
+        norm: Normalization after each conv. ``batch`` (BatchNorm, the default) normalizes
+            with batch statistics in training but running averages in evaluation; the
+            training loop recomputes those averages before each validation pass
+            (``training.bn_recalibration_images``), because without that the lag made
+            validation predictions collapse to one class on many epochs. ``group``
+            (GroupNorm) has no running averages, but with global average pooling it left
+            most seeds stuck at chance (docs/SYSTEM_ARCHITECTURE.md, section 8). Both are
+            kept so every run can be reproduced.
+        norm_groups: Channel groups per GroupNorm layer; must divide every width. Ignored
+            for BatchNorm.
         dropout: Dropout before the linear head.
     """
 
@@ -48,7 +51,7 @@ class SmallCNNConfig(BaseModel):
     name: str = Field(default="small_cnn", min_length=1)
     in_channels: Literal[1, 3] = 1
     widths: tuple[int, ...] = Field(default=(32, 64, 128, 256), min_length=1)
-    norm: Literal["group", "batch"] = "group"
+    norm: Literal["batch", "group"] = "batch"
     norm_groups: int = Field(default=8, ge=1)
     dropout: float = Field(default=0.2, ge=0.0, lt=1.0)
 

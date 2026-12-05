@@ -79,8 +79,15 @@ class TrainingConfig(BaseModel):
         device: ``auto`` (CUDA, then MPS, then CPU) or a specific device.
         batch_size: Images per optimizer step.
         max_epochs: Upper limit on epochs.
+        min_epochs: Early stopping cannot end a run before this many epochs, so a run is
+            not stopped during an initial plateau.
         early_stopping_patience: Stop after this many epochs without a validation
             balanced-accuracy gain larger than ``min_delta``.
+        bn_recalibration_images: Before each validation pass, recompute every BatchNorm
+            layer's running statistics on this many training images (a fixed, seeded
+            sample; all of them if fewer), with the current weights and no gradients. This
+            removes the lag of the running averages behind fast-changing weights. None =
+            off. No effect on networks without BatchNorm.
         min_delta: Smallest gain that counts as an improvement.
         learning_rate: AdamW learning rate.
         weight_decay: AdamW weight decay.
@@ -99,7 +106,9 @@ class TrainingConfig(BaseModel):
     device: Literal["auto", "cuda", "mps", "cpu"] = "auto"
     batch_size: int = Field(default=64, ge=1)
     max_epochs: int = Field(default=60, ge=1)
+    min_epochs: int = Field(default=1, ge=1)
     early_stopping_patience: int = Field(default=10, ge=1)
+    bn_recalibration_images: int | None = Field(default=2000, ge=1)
     min_delta: float = Field(default=0.0, ge=0.0)
     learning_rate: float = Field(default=1e-3, gt=0.0)
     weight_decay: float = Field(default=1e-4, ge=0.0)
@@ -108,6 +117,12 @@ class TrainingConfig(BaseModel):
     mixed_precision: bool = True
     num_workers: int = Field(default=4, ge=0)
     deterministic: bool = False
+
+    @model_validator(mode="after")
+    def _check_epochs(self) -> TrainingConfig:
+        if self.min_epochs > self.max_epochs:
+            raise ValueError("min_epochs must not exceed max_epochs")
+        return self
 
 
 class PrimaryComparison(BaseModel):

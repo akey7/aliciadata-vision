@@ -656,17 +656,17 @@ belong to training-time degradation, not to rendering.
   evaluation results").
 
 - **Small CNN (baseline 5, implemented 2026-12-04):** `aliciadata_vision.models.networks`,
-  config `configs/model/small_cnn.yaml`. Four stages of two 3 × 3 conv–GroupNorm–ReLU
-  layers (8 groups) and a 2 × 2 max pool (widths 32, 64, 128, 256), then global average
-  pooling,
+  config `configs/model/small_cnn.yaml`. Four stages of two 3 × 3 conv–BatchNorm–ReLU
+  layers and a 2 × 2 max pool (widths 32, 64, 128, 256), then global average pooling,
   dropout 0.2, and a linear head with one logit. At 224 px the last feature map is 14 × 14.
   Global average pooling makes the prediction largely independent of where the ring is.
   Input: 1-channel grayscale at 224 px, values in [0, 1], no ImageNet normalization
   (`configs/preprocess/grayscale.yaml`, otherwise identical to the shared default). The
   same resolution as the pretrained backbones keeps the two comparable. Every network maps
   `(B, C, H, W)` to logits `(B,)`; stage D2 adds the torchvision backbones as further
-  config kinds. GroupNorm replaced BatchNorm after the first training run (section 8,
-  "Normalization change"); `norm: batch` still builds the original version.
+  config kinds. The BatchNorm running statistics are recomputed before each validation
+  pass (section 8, "Normalization changes"). `norm: group` builds the GroupNorm version
+  tried in run 2.
 
 - **Transfer learning:** ImageNet-pretrained backbones from `torchvision.models` (e.g.
   ResNet-18/50, EfficientNet, ConvNeXt-Tiny), each under four regimes: frozen feature
@@ -695,7 +695,13 @@ CNN experiment config (`CNNExperimentConfig`, e.g. `configs/experiment/small_cnn
   Classes are balanced in every split, so no class weighting.
 - **Early stopping and selection:** after each epoch the validation split is scored. The
   checkpoint with the highest validation balanced accuracy is kept (ties go to the earlier
-  epoch), and training stops after 10 epochs without improvement.
+  epoch), and training stops after 10 epochs without improvement, but not before epoch 20
+  (`min_epochs`), so a run is not ended during an initial plateau.
+- **BatchNorm recalibration:** before each validation pass, every BatchNorm layer's
+  running statistics are recomputed on a fixed, seeded sample of 2,000 training images,
+  with the current weights and no gradients (`bn_recalibration_images`). Evaluation-mode
+  predictions then match the current weights instead of lagging averages. The saved
+  checkpoints contain the recomputed statistics, so later evaluation uses them too.
 - **Mixed precision:** float16 autocast with gradient scaling on CUDA only. MPS and CPU run
   in float32, because MPS autocast coverage differs between ops and float16 on CPU is
   slow.
@@ -712,10 +718,12 @@ for the small CNN in the mixed condition, the seed-averaged photo balanced accur
 compared with gradient boosting on HOG, the classical baseline with the best validation
 score. The test is a paired bootstrap over photos. Everything else is exploratory.
 
-**Normalization change (2026-12-04, decided from validation curves only).** The first
-training run of `small_cnn_mixed` used BatchNorm. Its best validation balanced accuracies
-over seeds 0–4 were 0.931, 0.927, 0.911, 0.925, and 0.817 (best epochs 23, 17, 10, 17,
-5). Those numbers come from the human's run.
+**Normalization changes (2026-12-04 and 2026-12-05, decided from validation curves only).**
+Two training runs of `small_cnn_mixed` led to the current setup. All numbers come from the
+human's runs.
+
+**Run 1: plain BatchNorm.** Best validation balanced accuracies over seeds 0–4 were
+0.931, 0.927, 0.911, 0.925, and 0.817 (best epochs 23, 17, 10, 17, 5).
 
 - **What went wrong:** training loss fell smoothly, but validation jumped between about
   0.9 and exactly 0.5 from one epoch to the next.
@@ -728,12 +736,32 @@ over seeds 0–4 were 0.931, 0.927, 0.911, 0.925, and 0.817 (best epochs 23, 17,
   weights. The almost-uniform white inputs probably make it worse.
 - **Why it mattered:** selecting the "best epoch" on such noisy validation scores picks
   lucky peaks.
-- **Decision:** the small CNN now uses GroupNorm (8 groups per layer). It has no running
-  statistics, so training and evaluation compute the same thing.
-- **Clean change:** the change was decided from validation curves only. No CNN had been
-  scored on the test split or the photos, and the BatchNorm checkpoints were not
-  evaluated. All 5 seeds are retrained with the new config, and only the GroupNorm runs
-  are evaluated.
+- **Decision 1:** switch to GroupNorm (8 groups per layer), which has no running
+  statistics.
+
+**Run 2: GroupNorm.** Best validation balanced accuracies over seeds 0–4 were 0.577,
+0.500, 0.500, 0.894, and 0.501 (best epochs 8, 1, 1, 54, 8).
+
+- **What went wrong:** in seeds 0, 1, 2, and 4, training loss stayed at about 0.693 (the
+  loss of a 50/50 guess) for every epoch, so the network never left its starting point,
+  and early stopping ended each run after 10 epochs. Seed 3 was stuck the same way until
+  about epoch 13, then learned steadily, with validation following training closely (no
+  drops to 0.5). Validation reached 0.894, ROC-AUC 0.96, at epoch 54 of 60.
+- **What it showed:** without running statistics the validation jumps disappeared, which
+  supports the run-1 diagnosis.
+- **Likely cause of the plateau:** GroupNorm standardizes each image separately. After the
+  ReLU, global average pooling then gives nearly the same value per channel for every
+  image, so at the start the head sees almost no difference between classes and gets
+  almost no gradient.
+- **Decision 2 (current setup):** return to BatchNorm, which learned quickly in run 1, and
+  remove its train/eval mismatch directly: recompute the running statistics on a fixed
+  sample of 2,000 training images before each validation pass. Also, early stopping
+  cannot end a run before epoch 20.
+
+**Clean changes:** both changes were decided from validation curves only. No CNN had been
+scored on the test split or the photos, and neither the run-1 nor the run-2 checkpoints
+were evaluated. All 5 seeds are retrained with the current config, and only those runs
+are evaluated.
 
 **Learning curves** train on nested subsets of the training molecules (50, 100, 250, 500,
 1,000, and all, about 1,960 per class in data version 2) with the same validation and test

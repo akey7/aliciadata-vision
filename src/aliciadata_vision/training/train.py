@@ -7,7 +7,11 @@ improvement. The test split and the photos are never read here: the frozen best
 checkpoints are scored once, later, by :mod:`aliciadata_vision.evaluation.evaluate`.
 
 Training and validation images are restricted to the experiment's ``train_styles``
-(section 8 depiction-style conditions).
+(section 8 depiction-style conditions). Before each validation pass, BatchNorm running
+statistics are recomputed on a fixed sample of training images
+(``training.bn_recalibration_images``), so evaluation-mode predictions match the current
+weights; the saved checkpoints contain these recomputed statistics. Early stopping cannot
+end a run before ``training.min_epochs``.
 
 Writes ``output/runs/<experiment name>/seed_<seed>/``:
 
@@ -44,7 +48,7 @@ import pandas as pd
 import torch
 import yaml
 from torch import nn
-from torch.utils.data import DataLoader, Dataset
+from torch.utils.data import DataLoader, Dataset, Subset
 
 from aliciadata_vision.data.chebi import file_sha256
 from aliciadata_vision.data.config import DataConfig, load_data_config
@@ -73,7 +77,7 @@ from aliciadata_vision.training.config import (
 from aliciadata_vision.utils.device import describe_device, get_device
 from aliciadata_vision.utils.paths import get_data_dir, get_output_dir
 from aliciadata_vision.utils.provenance import environment_summary, git_commit
-from aliciadata_vision.utils.seed import make_generator, seed_everything, seed_worker
+from aliciadata_vision.utils.seed import make_generator, make_rng, seed_everything, seed_worker
 
 logger = logging.getLogger(__name__)
 
@@ -170,6 +174,44 @@ def train_one_epoch(
         total += float(loss.detach())
         count += len(targets)
     return total / max(count, 1)
+
+
+def recalibrate_batch_norm(
+    model: nn.Module,
+    loader: DataLoader[tuple[torch.Tensor, int]],
+    device: torch.device,
+) -> int:
+    """Recompute every BatchNorm layer's running statistics from ``loader``.
+
+    The running averages are reset and replaced by the equal-weighted average over the
+    loader's batches of each batch's mean and variance, computed with the current weights
+    in training mode, without gradients and in float32. The weights are not changed.
+    Dropout layers come after the last BatchNorm in the small CNN, so they do not affect
+    the statistics.
+
+    Returns:
+        The number of images used (0 if the model has no BatchNorm layer, which is then
+        left untouched).
+    """
+    batch_norms = (nn.BatchNorm1d, nn.BatchNorm2d, nn.BatchNorm3d)
+    layers = [m for m in model.modules() if isinstance(m, batch_norms)]
+    if not layers:
+        return 0
+    momenta = [layer.momentum for layer in layers]
+    for layer in layers:
+        layer.reset_running_stats()
+        layer.momentum = None  # cumulative (equal-weighted) average over the batches
+    was_training = model.training
+    model.train()
+    count = 0
+    with torch.no_grad():
+        for images, _ in loader:
+            model(images.to(device, non_blocking=True))
+            count += len(images)
+    for layer, momentum in zip(layers, momenta, strict=True):
+        layer.momentum = momentum
+    model.train(was_training)
+    return count
 
 
 def predict(
@@ -276,6 +318,13 @@ def train_seed(
     }
     train_loader = make_loader(train_set, shuffle=True, **loader_args)
     val_loader = make_loader(val_set, shuffle=False, **loader_args)
+    calibration_loader: DataLoader[tuple[torch.Tensor, int]] | None = None
+    if training.bn_recalibration_images is not None:
+        # The same seeded sample of training images every epoch.
+        n_calibration = min(training.bn_recalibration_images, len(train_set))
+        chosen = make_rng(seed).choice(len(train_set), size=n_calibration, replace=False)
+        calibration_set = Subset(train_set, sorted(int(i) for i in chosen))
+        calibration_loader = make_loader(calibration_set, shuffle=False, **loader_args)
 
     model = build_network(network_config).to(device)
     optimizer = torch.optim.AdamW(
@@ -332,6 +381,8 @@ def train_seed(
         )
         if scheduler is not None:
             scheduler.step()
+        if calibration_loader is not None:
+            recalibrate_batch_norm(model, calibration_loader, device)
         y_val, proba, val_loss = predict(model, val_loader, device)
         pred = (proba >= THRESHOLD).astype(np.int64)
         score = balanced_accuracy(y_val, pred)
@@ -377,7 +428,7 @@ def train_seed(
             row["val_roc_auc"],
             " (best)" if improved else "",
         )
-        if stale >= training.early_stopping_patience:
+        if epoch >= training.min_epochs and stale >= training.early_stopping_patience:
             logger.info("  early stop: no improvement for %d epochs", stale)
             break
 

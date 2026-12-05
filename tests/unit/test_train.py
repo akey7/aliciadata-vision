@@ -6,12 +6,21 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+import torch
 import yaml
 from PIL import Image
 from pydantic import ValidationError
+from torch.utils.data import DataLoader, TensorDataset
 
+from aliciadata_vision.models.networks import SmallCNNConfig, build_network
 from aliciadata_vision.training.config import CNNExperimentConfig, load_cnn_config
-from aliciadata_vision.training.train import filter_styles, load_checkpoint, run, seed_dir
+from aliciadata_vision.training.train import (
+    filter_styles,
+    load_checkpoint,
+    recalibrate_batch_norm,
+    run,
+    seed_dir,
+)
 from aliciadata_vision.utils.paths import find_project_root
 
 
@@ -150,6 +159,56 @@ def test_train_styles_filter(tmp_path: Path) -> None:
     assert summaries[0]["train_styles"] == ["kekule"]
 
 
+def test_recalibrate_batch_norm_replaces_stale_statistics() -> None:
+    torch.manual_seed(0)
+    model = build_network(SmallCNNConfig(widths=(4, 8), dropout=0.0))
+    layers = [m for m in model.modules() if isinstance(m, torch.nn.BatchNorm2d)]
+    for layer in layers:  # stale, wildly wrong running statistics
+        layer.running_mean.fill_(100.0)
+        layer.running_var.fill_(1e-4)
+    images = torch.rand(32, 1, 16, 16)
+    loader = DataLoader(TensorDataset(images, torch.zeros(32, dtype=torch.long)), batch_size=32)
+    model.eval()
+
+    assert recalibrate_batch_norm(model, loader, torch.device("cpu")) == 32
+    assert not model.training  # mode restored
+    assert all(layer.momentum == 0.1 for layer in layers)  # momentum restored
+    with torch.no_grad():
+        first_conv_out = model.features[0][0](images)
+        torch.testing.assert_close(layers[0].running_mean, first_conv_out.mean(dim=(0, 2, 3)))
+        eval_out = model(images)
+        model.train()
+        train_out = model(images)
+    # One batch: evaluation now matches training mode (up to unbiased vs biased variance).
+    torch.testing.assert_close(eval_out, train_out, rtol=1e-3, atol=1e-4)
+
+
+def test_recalibrate_batch_norm_ignores_group_norm() -> None:
+    model = build_network(SmallCNNConfig(widths=(4, 8), norm="group", norm_groups=4))
+    before = {k: v.clone() for k, v in model.state_dict().items()}
+    loader = DataLoader(TensorDataset(torch.rand(4, 1, 16, 16), torch.zeros(4)), batch_size=4)
+    assert recalibrate_batch_norm(model, loader, torch.device("cpu")) == 0
+    for key, value in model.state_dict().items():
+        torch.testing.assert_close(value, before[key])
+
+
+def test_min_epochs_delays_early_stopping(tmp_path: Path) -> None:
+    data_dir, out = tmp_path / "data", tmp_path / "output"
+    _dataset(data_dir)
+    training = {
+        "device": "cpu",
+        "batch_size": 4,
+        "max_epochs": 6,
+        "min_epochs": 5,
+        "early_stopping_patience": 1,
+        "num_workers": 0,
+    }
+    summaries = run(
+        _config(tmp_path, seeds=[0], training=training), data_dir=data_dir, output_dir=out
+    )
+    assert summaries[0]["epochs_run"] >= 5
+
+
 def test_filter_styles_errors() -> None:
     frame = pd.DataFrame({"aromatic_style": ["kekule", "circle"], "x": [1, 2]})
     assert filter_styles(frame, None) is frame
@@ -187,6 +246,8 @@ def test_config_validation(tmp_path: Path) -> None:
         _config(tmp_path, train_styles=[])
     with pytest.raises(ValidationError):
         _config(tmp_path, training={"batch_size": 0})
+    with pytest.raises(ValidationError, match="min_epochs"):
+        _config(tmp_path, training={"max_epochs": 3, "min_epochs": 4})
 
 
 def test_repository_cnn_configs() -> None:
@@ -195,6 +256,8 @@ def test_repository_cnn_configs() -> None:
     for condition in ("mixed", "kekule", "circle"):
         config = load_cnn_config(root / f"small_cnn_{condition}.yaml")
         assert config.seeds == (0, 1, 2, 3, 4)
+        assert config.training.min_epochs == 20
+        assert config.training.bn_recalibration_images == 2000
         styles[condition] = config.train_styles
         primary = config.primary_comparison
         if condition == "mixed":

@@ -19,7 +19,12 @@ training:
   device: auto
   batch_size: 64
   max_epochs: 60
+  # Early stopping cannot end a run before this epoch (a run can start on a plateau).
+  min_epochs: 20
   early_stopping_patience: 10
+  # Recompute BatchNorm running statistics on this many training images before each
+  # validation pass, so evaluation matches the current weights.
+  bn_recalibration_images: 2000
   min_delta: 0.0
   learning_rate: 0.001
   weight_decay: 0.0001
