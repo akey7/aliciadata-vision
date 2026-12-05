@@ -1063,7 +1063,13 @@ the photos, alongside the classical baselines. The numbers come from the human's
 | test, negatives without an aromatic ring (recall) | 0.979 ± 0.010 | — | 0.020 |
 | test, positives with ring heteroatoms (recall) | 0.932 ± 0.010 | — | 0.038 |
 | test, positives without ring heteroatoms (recall) | 0.949 ± 0.020 | — | 0.029 |
-| **photos** | **0.499 ± 0.001** | 0.498 ± 0.003 | 0.500 |
+| **photos** | **0.499 ± 0.001** | 0.496 ± 0.039 (from logits) | 0.500 |
+
+The photo ROC-AUC comes from the re-run that ranks by raw logits ("Logits and the photo
+diagnostic" below). The first run, ranking by saturated probabilities, gave 0.498 ± 0.003.
+The test-split ROC-AUC values are from the first run, whose test probabilities were not
+saturated.
+<!-- TODO(human): confirm the test-split ROC-AUC values against the re-run's metrics.csv. -->
 
 For comparison, gradient boosting on HOG scored 0.588 on the test split and 0.556 on the
 photos (section 9, "Baseline evaluation results").
@@ -1092,17 +1098,17 @@ What the results show:
     gives any photo a probability below 0.5.
   - On the test split the same models spread their probabilities normally.
   - The synthetic-to-real gap is 0.43–0.45 per seed.
-- **The photo ROC-AUC of 0.50 is partly an artifact.** When probabilities round to exactly
-  1.0, the photos tie and their ranking is lost, so the run cannot show whether the CNN
-  ranks the photos at all. The prediction tables now also keep the raw logit, and ranking
-  metrics use it (section 9, "Logits and the photo diagnostic").
-- **Likely cause (a hypothesis, not tested):** the renders are black lines on pure white;
-  the photos have grey paper, shadows, texture, and angled lighting. With global average
-  pooling, features that respond to non-white area fire across a whole photo and can push
-  the logit far beyond anything seen in training, toward "benzene ring" if those features
-  carry an ink-density cue. This is the gap that the stage F degradation augmentations and
-  the contrast/binarize preprocessing options are meant to narrow. Any such change is a
-  new, declared condition, chosen on synthetic validation data only.
+- **The CNN does not rank the photos either.** The first run's photo ROC-AUC of 0.50 could
+  have been a tie artifact, because probabilities that round to exactly 1.0 lose their
+  ranking. Ranked by raw logits, it is still 0.496 ± 0.039 (per seed 0.439–0.544; every
+  seed's 95% CI contains or lies below 0.5). Gradient boosting on HOG reaches 0.560
+  (0.502–0.617). The CNN's failure on the photos is real, not a measurement artifact.
+- **First hypothesis (ink density), not supported.** The renders are black lines on pure
+  white; the photos have grey paper, shadows, texture, and angled lighting. The first
+  hypothesis was that, with global average pooling, features that respond to dark area
+  fire across a whole photo and push the logit toward "benzene ring" through an
+  ink-density cue. The photo diagnostic found the opposite direction: darker photos get
+  *lower* logits (section 9, "Photo diagnostic results").
 
 ### Logits and the photo diagnostic (implemented, 2026-12-05)
 
@@ -1119,11 +1125,11 @@ changes the threshold, or tunes anything on the photos.
   `logit` or `probability`).
 - Balanced accuracy and every thresholded metric still come from the probabilities at 0.5
   (logit ≥ 0).
-- Re-running the `small_cnn_mixed` evaluation with `--overwrite` is expected to reproduce
-  the balanced accuracies and the primary comparison above. Only the rank metrics should
-  change. The re-run is appended to `photo_evaluations.csv` as a new evaluation of the same
-  models.
-  <!-- TODO(human): replace the photo ROC-AUC in the table above with the logit-based value from the re-run, and confirm the balanced accuracies match. -->
+- The human re-ran the `small_cnn_mixed` evaluation with `--overwrite` (2026-12-05). It
+  reproduced the per-seed photo balanced accuracies (0.5, 0.497, 0.5, 0.5, 0.5) and the
+  primary comparison exactly (−0.056, 95% CI −0.100 to −0.011, p = 0.016). Only the rank
+  metrics changed. The re-run is in `photo_evaluations.csv` as a second evaluation of the
+  same models.
 
 **Photo diagnostic** (`aliciadata_vision.evaluation.photo_diagnostics`). It tests the
 hypothesis above descriptively. For every test-split image and every photo, it measures a
@@ -1146,17 +1152,61 @@ It sets these beside the image's seed-averaged logit and writes, under
   distribution on that statistic.
 
 How to read it:
-- A strong within-label correlation between dark fraction and logit on the photos, with
-  the photos outside the test range, supports the ink-density explanation.
-- It does not prove it: correlation is not cause, and the photos differ in many ways at
-  once (CLAUDE.md, section 3).
+- A positive within-label correlation between dark fraction and logit on the photos, with
+  the photos outside the test range, would have supported the ink-density explanation.
+- Even then it would not prove it: correlation is not cause, and the photos differ in many
+  ways at once (CLAUDE.md, section 3).
 - The causal test is an intervention: a declared stage F condition, such as degradation
   augmentation or binarization, chosen on synthetic validation data and then evaluated on
   the photos.
 - The diagnostic reads the test split, which has already been used for final evaluation,
   for description only.
 
-<!-- TODO(human): summarize the diagnostic outputs here once run. -->
+### Photo diagnostic results (`small_cnn_mixed`, 2026-12-05)
+
+From the human's run (`output/evaluation/small_cnn_mixed/diagnostics/`), on 1,680 test
+images and 396 photos. Almost nothing is padded (no renders, 3 photos), so the "content"
+statistics equal the whole-image ones.
+
+**Coverage: the photos lie entirely outside the renders in grey level.**
+
+| Statistic | Test 1st–99th percentile | Photos below | Photos above | Photos inside |
+|---|---|---|---|---|
+| Mean grey level | 0.942–0.993 | 396 | 0 | 0% |
+| Dark-pixel fraction | 0.006–0.058 | 0 | 346 | 13% |
+| SD of grey level | 0.058–0.214 | 14 | 0 | 96% |
+
+Every photo is darker overall than 99% of the renders, and most have more dark pixels.
+
+**Spearman correlation with the seed-averaged logit, within each label:**
+
+| Statistic | Photos, label 0 | Photos, label 1 | Test, label 0 | Test, label 1 |
+|---|---|---|---|---|
+| Mean grey level | +0.46 | +0.41 | +0.17 | +0.08 |
+| Dark-pixel fraction | −0.24 | −0.13 | −0.17 | −0.09 |
+| SD of grey level | −0.37 | +0.03 | −0.15 | −0.11 |
+
+With 198 photos per label, |ρ| above about 0.14 is unlikely by chance. Mean grey level and
+dark fraction overlap heavily, so they are not independent evidence.
+
+What this shows:
+- **The ink-density hypothesis is not supported.** Darker photos get *lower* logits, not
+  higher. Brighter photos, nearer the renders in grey level, get higher logits.
+- **The photos are off the training distribution in grey level, and the network calls all
+  of them "benzene ring".** Within the photos, its logits follow brightness (ρ ≈ 0.4–0.46)
+  while it does not separate the classes (ROC-AUC 0.496).
+- On the renders, grey level barely tracks the logit (|ρ| ≤ 0.17 within labels).
+- **Limits.** These are correlations. A confound such as the source book could drive both
+  brightness and logit, and there is no per-photo information to check that (CLAUDE.md,
+  section 3). Why off-distribution images land on the positive side is not established.
+
+**Caution for stage F.** This diagnostic makes grey-level conditions (contrast
+normalization, binarization, paper-tint and lighting augmentation) the obvious next step.
+Choosing them after seeing photo statistics and photo logits lets the photos influence
+which methods are tried, and the stage F write-up must say so. The choice can also be
+justified without the photos: printed paper photographed under room light is not
+pure white. Whatever is tried, settings are chosen on synthetic validation data only, and
+every variant evaluated on the photos is reported (`photo_evaluations.csv`).
 
 ### General
 
