@@ -763,6 +763,19 @@ scored on the test split or the photos, and neither the run-1 nor the run-2 chec
 were evaluated. All 5 seeds are retrained with the current config, and only those runs
 are evaluated.
 
+**Run 3: BatchNorm with recalibration (2026-12-05), the evaluated run.** Best validation
+balanced accuracies over seeds 0–4 were 0.945, 0.957, 0.943, 0.959, and 0.948 (mean
+0.951 ± 0.007 SD; best epochs 23, 35, 21, 36, 26; runs of 31–46 epochs). The numbers come
+from the human's run. Every seed trained smoothly:
+
+- no epoch fell below 0.6 validation balanced accuracy, and none dropped more than 0.05
+  from the previous epoch;
+- validation loss never exceeded 0.65 (in run 1 it reached 75);
+- every seed was at 0.63–0.68 after epoch 1, so there was no starting plateau.
+
+Validation curves level off near their best, so picking the best epoch adds only about
+0.005 of optimism. Results are in section 9 ("Small CNN evaluation results").
+
 **Learning curves** train on nested subsets of the training molecules (50, 100, 250, 500,
 1,000, and all, about 1,960 per class in data version 2) with the same validation and test
 sets.
@@ -1035,6 +1048,116 @@ What the results show:
     included it and are kept as recorded. Its photo evaluation stays in
     `output/evaluation/photo_evaluations.csv`, as every photo evaluation does.
 
+### Small CNN evaluation results (`small_cnn_mixed`, run 3, 2026-12-05)
+
+The five run-3 checkpoints (section 8) were scored once on the synthetic test split and
+the photos, alongside the classical baselines. The numbers come from the human's run
+(`output/evaluation/small_cnn_mixed/`). Mean ± SD over the 5 seeds:
+
+| Dataset and slice | Balanced accuracy | ROC-AUC | ECE |
+|---|---|---|---|
+| test, all | 0.938 ± 0.005 | 0.983 ± 0.003 | 0.025 |
+| test, circle images | 0.947 ± 0.006 | 0.985 ± 0.001 | 0.025 |
+| test, Kekulé images | 0.929 ± 0.005 | 0.980 ± 0.004 | 0.032 |
+| test, negatives with an aromatic ring (recall) | 0.922 ± 0.008 | — | 0.039 |
+| test, negatives without an aromatic ring (recall) | 0.979 ± 0.010 | — | 0.020 |
+| test, positives with ring heteroatoms (recall) | 0.932 ± 0.010 | — | 0.038 |
+| test, positives without ring heteroatoms (recall) | 0.949 ± 0.020 | — | 0.029 |
+| **photos** | **0.499 ± 0.001** | 0.498 ± 0.003 | 0.500 |
+
+For comparison, gradient boosting on HOG scored 0.588 on the test split and 0.556 on the
+photos (section 9, "Baseline evaluation results").
+
+**Primary comparison (pre-declared in section 8).** Small CNN, mixed condition,
+seed-averaged photo balanced accuracy 0.499, against gradient boosting on HOG at 0.556.
+The difference is −0.056 (95% CI −0.100 to −0.011), paired bootstrap p = 0.016. **The
+pre-declared primary result is that the small CNN did worse than the best classical
+baseline on the photos.** It stands as the primary result. Later changes (for example
+the stage F augmentations) are new, separately reported conditions, and every photo
+evaluation is in `output/evaluation/photo_evaluations.csv`.
+
+What the results show:
+
+- **The CNN learned the task on synthetic data.** Test balanced accuracy is 0.93–0.95 per
+  seed, against 0.59 for the best classical baseline, with good calibration (ECE 0.025).
+  Test scores are about 0.01 below validation, as expected from picking the best epoch.
+- **Circle images are slightly easier than Kekulé images** (0.947 vs 0.929). The textbook
+  photos use alternating double bonds.
+- **Errors fall on the hard cases:** negatives with an aromatic ring (such as pyridine) have
+  the lowest recall (0.92); negatives without one are almost always right (0.98).
+- **On the photos, every seed collapses to one class, at full confidence.**
+  - Every seed predicts "benzene ring" for 196–198 of the 198 non-benzene photos.
+  - In seeds 0, 2, 3, and 4, every photo gets a probability above 0.999, and most get
+    exactly 1.0 (the logit is so large that the probability rounds to 1). Only seed 1
+    gives any photo a probability below 0.5.
+  - On the test split the same models spread their probabilities normally.
+  - The synthetic-to-real gap is 0.43–0.45 per seed.
+- **The photo ROC-AUC of 0.50 is partly an artifact.** When probabilities round to exactly
+  1.0, the photos tie and their ranking is lost, so the run cannot show whether the CNN
+  ranks the photos at all. The prediction tables now also keep the raw logit, and ranking
+  metrics use it (section 9, "Logits and the photo diagnostic").
+- **Likely cause (a hypothesis, not tested):** the renders are black lines on pure white;
+  the photos have grey paper, shadows, texture, and angled lighting. With global average
+  pooling, features that respond to non-white area fire across a whole photo and can push
+  the logit far beyond anything seen in training, toward "benzene ring" if those features
+  carry an ink-density cue. This is the gap that the stage F degradation augmentations and
+  the contrast/binarize preprocessing options are meant to narrow. Any such change is a
+  new, declared condition, chosen on synthetic validation data only.
+
+### Logits and the photo diagnostic (implemented, 2026-12-05)
+
+Both changes re-score the **same frozen checkpoints**. Neither adds a model variant,
+changes the threshold, or tunes anything on the photos.
+
+**Raw logits in the evaluation.**
+- For networks, the prediction tables now have a `logit` column (the network's raw
+  output). Probabilities are `sigmoid(logit)`, computed in float64. Baselines have no
+  logit, so the column is empty for them.
+- ROC-AUC, PR-AUC, and the ROC-AUC CI use the logits when a model has them. The ranking is
+  the same as with probabilities, except that logits keep apart images whose probabilities
+  round to exactly 0 or 1. `metrics.csv` records which score was used (`rank_score`:
+  `logit` or `probability`).
+- Balanced accuracy and every thresholded metric still come from the probabilities at 0.5
+  (logit ≥ 0).
+- Re-running the `small_cnn_mixed` evaluation with `--overwrite` is expected to reproduce
+  the balanced accuracies and the primary comparison above. Only the rank metrics should
+  change. The re-run is appended to `photo_evaluations.csv` as a new evaluation of the same
+  models.
+  <!-- TODO(human): replace the photo ROC-AUC in the table above with the logit-based value from the re-run, and confirm the balanced accuracies match. -->
+
+**Photo diagnostic** (`aliciadata_vision.evaluation.photo_diagnostics`). It tests the
+hypothesis above descriptively. For every test-split image and every photo, it measures a
+few global statistics on the preprocessed image the network sees, scaled to [0, 1]:
+- mean and SD of grey level;
+- fraction of dark pixels (below 0.5);
+- the same mean and dark fraction inside the resized image only (padding excluded), and
+  the padding fraction.
+
+It sets these beside the image's seed-averaged logit and writes, under
+`output/evaluation/<experiment>/diagnostics/`:
+- `image_stats.csv`: one row per image;
+- `group_summary.csv`: mean and 10th/50th/90th percentiles per dataset and label;
+- `correlations.csv`: Spearman correlation of each statistic with the mean logit, per
+  dataset, over all images and **within each label**. The within-label rows are the ones
+  to read: across labels, any statistic that differs between the classes correlates with
+  the logit even if the network ignores it.
+- `coverage.csv`: the fraction of photos inside the test split's 1st–99th percentile range
+  of each statistic, a direct measure of how far the photos lie from the training
+  distribution on that statistic.
+
+How to read it:
+- A strong within-label correlation between dark fraction and logit on the photos, with
+  the photos outside the test range, supports the ink-density explanation.
+- It does not prove it: correlation is not cause, and the photos differ in many ways at
+  once (CLAUDE.md, section 3).
+- The causal test is an intervention: a declared stage F condition, such as degradation
+  augmentation or binarization, chosen on synthetic validation data and then evaluated on
+  the photos.
+- The diagnostic reads the test split, which has already been used for final evaluation,
+  for description only.
+
+<!-- TODO(human): summarize the diagnostic outputs here once run. -->
+
 ### General
 
 - **Metrics:** balanced accuracy (primary unless a config says otherwise), ROC-AUC, PR-AUC,
@@ -1164,7 +1287,11 @@ output/
         ├── metrics.csv, comparisons.csv, calibration.csv, gap.csv
         ├── seed_summary.csv, primary.json   # CNN experiments only
         ├── photo_index.csv
-        └── summary.json
+        ├── summary.json
+        └── diagnostics/             # photo diagnostic, CNN experiments (section 9)
+            ├── image_stats.csv, group_summary.csv
+            ├── correlations.csv, coverage.csv
+            └── summary.json
 ```
 
 Attribution overlays and the review sheet (stages E and F) will be added under

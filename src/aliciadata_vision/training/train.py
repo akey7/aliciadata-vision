@@ -214,15 +214,18 @@ def recalibrate_batch_norm(
     return count
 
 
-def predict(
+def predict_logits(
     model: nn.Module,
     loader: DataLoader[tuple[torch.Tensor, int]],
     device: torch.device,
-) -> tuple[IntArray, FloatArray, float]:
-    """Score every image of ``loader`` (in order) in float32, without gradients.
+) -> tuple[IntArray, FloatArray]:
+    """Raw logits of every image of ``loader`` (in order), in float32, without gradients.
+
+    Logits keep the ranking of images whose probabilities round to exactly 0 or 1
+    (``|logit|`` above about 37), so rank metrics should use them.
 
     Returns:
-        Labels ``(N,)``, probabilities of class 1 ``(N,)``, and the mean BCE loss.
+        Labels ``(N,)`` and logits ``(N,)``.
     """
     model.eval()
     labels: list[IntArray] = []
@@ -233,10 +236,37 @@ def predict(
             logits.append(out.cpu().numpy().astype(np.float64))
             labels.append(batch_labels.numpy().astype(np.int64))
     if not logits:
-        return np.zeros(0, np.int64), np.zeros(0, np.float64), float("nan")
-    z = np.concatenate(logits)
-    y = np.concatenate(labels)
-    proba = 0.5 * (1.0 + np.tanh(0.5 * z))  # sigmoid without overflow for large |z|
+        return np.zeros(0, np.int64), np.zeros(0, np.float64)
+    return np.concatenate(labels), np.concatenate(logits)
+
+
+def sigmoid(z: FloatArray) -> FloatArray:
+    """Probability of class 1 from logits, accurate and overflow-free for any ``z``.
+
+    Uses ``e = exp(-|z|)`` (never overflows): ``1 / (1 + e)`` for ``z >= 0`` and
+    ``e / (1 + e)`` for ``z < 0``. Both keep full relative precision, so small
+    probabilities of very negative logits are not lost to cancellation. ``sigmoid(0)`` is
+    exactly 0.5.
+    """
+    z = np.asarray(z, dtype=np.float64)
+    e = np.exp(-np.abs(z))
+    return np.asarray(np.where(z >= 0, 1.0 / (1.0 + e), e / (1.0 + e)), dtype=np.float64)
+
+
+def predict(
+    model: nn.Module,
+    loader: DataLoader[tuple[torch.Tensor, int]],
+    device: torch.device,
+) -> tuple[IntArray, FloatArray, float]:
+    """Score every image of ``loader`` (in order) in float32, without gradients.
+
+    Returns:
+        Labels ``(N,)``, probabilities of class 1 ``(N,)``, and the mean BCE loss.
+    """
+    y, z = predict_logits(model, loader, device)
+    if len(z) == 0:
+        return y, z, float("nan")
+    proba = sigmoid(z)
     # Numerically stable BCE from logits: max(z, 0) - z * y + log(1 + exp(-|z|)).
     loss = float(np.mean(np.maximum(z, 0.0) - z * y + np.log1p(np.exp(-np.abs(z)))))
     return y, proba, loss

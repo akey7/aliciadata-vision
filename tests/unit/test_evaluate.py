@@ -10,7 +10,7 @@ import yaml
 from PIL import Image
 
 from aliciadata_vision.data.photos import PhotoSetConfig
-from aliciadata_vision.evaluation import evaluate
+from aliciadata_vision.evaluation import evaluate, photo_diagnostics
 from aliciadata_vision.evaluation.evaluate import evaluate_scores, seed_summary, slice_masks
 from aliciadata_vision.training import fit_baselines, train
 from aliciadata_vision.training.config import BaselineExperimentConfig, CNNExperimentConfig
@@ -127,6 +127,64 @@ def test_evaluate_scores_checks_inputs() -> None:
         evaluate_scores(test, photos, {"a": np.zeros(6)}, {"b": np.zeros(4)}, run_id="x")
     with pytest.raises(ValueError, match="rows"):
         evaluate_scores(test, photos, {"a": np.zeros(5)}, {"a": np.zeros(4)}, run_id="x")
+    proba_test, proba_photos = {"a": np.zeros(6)}, {"a": np.zeros(4)}
+    with pytest.raises(ValueError, match="without probabilities"):
+        evaluate_scores(
+            test,
+            photos,
+            proba_test,
+            proba_photos,
+            run_id="x",
+            test_logits={"b": np.zeros(6)},
+            photo_logits={"b": np.zeros(4)},
+        )
+    with pytest.raises(ValueError, match="test_logits and photo_logits"):
+        evaluate_scores(
+            test, photos, proba_test, proba_photos, run_id="x", test_logits={"a": np.zeros(6)}
+        )
+    with pytest.raises(ValueError, match="rows"):
+        evaluate_scores(
+            test,
+            photos,
+            proba_test,
+            proba_photos,
+            run_id="x",
+            test_logits={"a": np.zeros(6)},
+            photo_logits={"a": np.zeros(3)},
+        )
+
+
+def test_rank_metrics_use_logits_when_probabilities_saturate() -> None:
+    # Every probability rounds to exactly 1.0, but the logits still rank the photos
+    # correctly: ROC-AUC must come from the logits (1.0), not the tied probabilities (0.5).
+    test, photos = _test_frame(), _photo_frame()
+    test_logits = np.asarray([3.0, 2.0, 1.0, -1.0, -2.0, -3.0])
+    photo_logits = np.asarray([40.0, 41.0, 50.0, 51.0])
+    photo_proba = np.ones(4)
+    tables = evaluate_scores(
+        test,
+        photos,
+        {"net": 1 / (1 + np.exp(-test_logits)), "base": np.full(6, 0.6)},
+        {"net": photo_proba, "base": np.full(4, 0.6)},
+        run_id="unit",
+        n_bootstrap=20,
+        test_logits={"net": test_logits},
+        photo_logits={"net": photo_logits},
+    )
+    m = tables.metrics.set_index(["model", "dataset", "slice"])
+    net = m.loc[("net", "photos", "all")]
+    assert net["rank_score"] == "logit"
+    assert net["roc_auc"] == 1.0 and net["pr_auc"] == 1.0
+    assert net["roc_auc_ci_low"] == 1.0
+    assert net["balanced_accuracy"] == 0.5  # still thresholded on the probabilities
+    assert m.loc[("base", "photos", "all"), "rank_score"] == "probability"
+    assert m.loc[("base", "photos", "all"), "roc_auc"] == 0.5
+
+    predictions = tables.predictions_photos.set_index("model")
+    assert predictions.loc["net", "logit"].tolist() == photo_logits.tolist()
+    assert predictions.loc["base", "logit"].isna().all()
+    test_predictions = tables.predictions_test.set_index("model")
+    assert test_predictions.loc["net", "logit"].tolist() == test_logits.tolist()
 
 
 # ---------------------------------------------------------------------------------------
@@ -360,6 +418,62 @@ def test_run_cnn_with_baselines_and_primary(
 
     registry = pd.read_csv(out / "evaluation" / "photo_evaluations.csv")
     assert list(registry["experiment"]) == ["unit_cnn"] * 4
+
+    # Networks keep their raw logits (probability = sigmoid(logit)); baselines have none.
+    for name in ("predictions_test.csv", "predictions_photos.csv"):
+        predictions = pd.read_csv(result / name)
+        cnn_rows = predictions[predictions["model"].str.startswith("unit_cnn")]
+        assert cnn_rows["logit"].notna().all()
+        np.testing.assert_allclose(
+            cnn_rows["probability"], 1 / (1 + np.exp(-cnn_rows["logit"])), rtol=1e-6
+        )
+        assert predictions.loc[~predictions.index.isin(cnn_rows.index), "logit"].isna().all()
+    rank_score = tables.metrics.set_index("model")["rank_score"]
+    assert set(rank_score.loc[["unit_cnn_seed0", "unit_cnn_seed1"]]) == {"logit"}
+    assert set(rank_score.loc[["logreg_pixels"]]) == {"probability"}
+
+    # The photo diagnostic reads this evaluation and writes beside it.
+    diagnostic = photo_diagnostics.run(cnn, PHOTO_CONFIG, data_dir=data_dir, output_dir=out)
+    diagnostics_dir = result / photo_diagnostics.DIAGNOSTICS_SUBDIR
+    for name in photo_diagnostics.OUTPUT_FILES:
+        assert (diagnostics_dir / name).is_file(), name
+    stats = pd.read_csv(diagnostics_dir / "image_stats.csv")
+    assert len(stats) == 8 + 6  # test images + photos
+    assert stats.groupby("dataset").size().to_dict() == {"photos": 6, "test": 8}
+    assert stats["dark_fraction"].between(0, 1).all()
+    assert (stats["pad_fraction"] == 0).all()  # square 64x64 inputs at 64 px: no padding
+    seed_mean = _mean_logit(result / "predictions_photos.csv", ["unit_cnn_seed0", "unit_cnn_seed1"])
+    np.testing.assert_allclose(
+        stats.loc[stats["dataset"] == "photos", "mean_logit"].to_numpy(), seed_mean
+    )
+    assert diagnostic["models"] == ["unit_cnn_seed0", "unit_cnn_seed1"]
+    assert "aromatic_style" in stats.columns
+    with pytest.raises(FileExistsError, match="--overwrite"):
+        photo_diagnostics.run(cnn, PHOTO_CONFIG, data_dir=data_dir, output_dir=out)
+    photo_diagnostics.run(cnn, PHOTO_CONFIG, data_dir=data_dir, output_dir=out, overwrite=True)
+
+
+def _mean_logit(path: Path, models: list[str]) -> np.ndarray:
+    """Seed-mean logit per image, computed directly from a prediction table."""
+    predictions = pd.read_csv(path)
+    per_model = [predictions.loc[predictions["model"] == m, "logit"].to_numpy() for m in models]
+    return np.mean(per_model, axis=0)
+
+
+def test_photo_diagnostic_needs_evaluation_and_logits(
+    tmp_path: Path, fitted: tuple[BaselineExperimentConfig, Path, Path]
+) -> None:
+    _, data_dir, out = fitted
+    cnn = _cnn_config(tmp_path, primary=False)
+    with pytest.raises(FileNotFoundError, match="Evaluate first"):
+        photo_diagnostics.run(cnn, PHOTO_CONFIG, data_dir=data_dir, output_dir=out)
+    train.run(cnn, data_dir=data_dir, output_dir=out)
+    evaluate.run_cnn(cnn, PHOTO_CONFIG, data_dir=data_dir, output_dir=out, n_bootstrap=5)
+    # An evaluation written before logits were kept: the diagnostic asks for a re-run.
+    path = out / "evaluation" / "unit_cnn" / "predictions_test.csv"
+    pd.read_csv(path).drop(columns="logit").to_csv(path, index=False)
+    with pytest.raises(ValueError, match="re-run the evaluation"):
+        photo_diagnostics.run(cnn, PHOTO_CONFIG, data_dir=data_dir, output_dir=out)
 
 
 def test_run_cnn_needs_baselines_for_primary(

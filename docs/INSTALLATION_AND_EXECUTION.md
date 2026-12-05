@@ -476,6 +476,22 @@ This writes the same files as the baseline evaluation, under
 The Kekulé-only and circle-only ablations are evaluated the same way with their own
 configs. All three conditions are reported, whatever the results.
 
+For networks, the prediction tables also hold each image's raw `logit`, and ROC-AUC /
+PR-AUC are computed from it. An evaluation written before this change has no `logit`
+column: re-run it with `--overwrite`.
+
+Optionally, compare simple image statistics (grey level, dark-pixel fraction) of the
+preprocessed test images and photos with each image's seed-averaged logit. This is a
+descriptive diagnostic that reads an existing evaluation and changes no model:
+
+```bash
+uv run python -m aliciadata_vision.evaluation.photo_diagnostics --experiment configs/experiment/small_cnn_mixed.yaml --photos configs/photos/textbook.yaml
+```
+
+It writes `output/evaluation/<experiment name>/diagnostics/` (see
+[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#9-evaluation-planned), "Logits and the
+photo diagnostic"). Add `--overwrite` to replace earlier diagnostics.
+
 <!-- TODO: list the remaining experiment configs (transfer learning, learning curves, robustness, interpretability) once they exist. -->
 
 ### Outputs

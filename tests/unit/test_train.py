@@ -18,9 +18,12 @@ from aliciadata_vision.training.config import CNNExperimentConfig, load_cnn_conf
 from aliciadata_vision.training.train import (
     filter_styles,
     load_checkpoint,
+    predict,
+    predict_logits,
     recalibrate_batch_norm,
     run,
     seed_dir,
+    sigmoid,
 )
 from aliciadata_vision.utils.paths import find_project_root
 
@@ -199,6 +202,32 @@ def test_recalibrate_batch_norm_replaces_stale_statistics() -> None:
         train_out = model(images)
     # One batch: evaluation now matches training mode (up to unbiased vs biased variance).
     torch.testing.assert_close(eval_out, train_out, rtol=1e-3, atol=1e-4)
+
+
+def test_sigmoid_is_stable_and_exact_at_zero() -> None:
+    z = np.asarray([-800.0, -30.0, 0.0, 30.0, 800.0])
+    p = sigmoid(z)
+    assert np.all(np.isfinite(p))
+    assert p[2] == 0.5  # the decision threshold sits exactly at logit 0
+    assert 0.0 <= p[0] < 1e-12 and p[4] == 1.0
+    np.testing.assert_allclose(p[1], 1 / (1 + np.exp(30.0)), rtol=1e-9)
+
+
+def test_predict_matches_predict_logits() -> None:
+    torch.manual_seed(0)
+    model = build_network(SmallCNNConfig(widths=(4, 8), dropout=0.0))
+    images, labels = torch.rand(6, 1, 16, 16), torch.tensor([0, 1, 0, 1, 1, 0])
+    loader = DataLoader(TensorDataset(images, labels), batch_size=4)
+    device = torch.device("cpu")
+    y, z = predict_logits(model, loader, device)
+    y2, proba, loss = predict(model, loader, device)
+    assert z.shape == (6,) and z.dtype == np.float64
+    assert y.tolist() == y2.tolist() == labels.tolist()
+    np.testing.assert_allclose(proba, sigmoid(z))
+    expected = torch.nn.functional.binary_cross_entropy_with_logits(
+        torch.from_numpy(z), labels.double()
+    )
+    assert loss == pytest.approx(float(expected), rel=1e-9)
 
 
 def test_recalibrate_batch_norm_ignores_group_norm() -> None:
