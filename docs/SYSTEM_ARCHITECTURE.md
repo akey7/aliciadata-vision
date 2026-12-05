@@ -697,6 +697,8 @@ belong to training-time degradation, not to rendering.
     recalibration before each validation pass (section 8) recomputes only the trained
     layers' statistics: layer4 in (b), every layer in (c) and (d), none in (a). Frozen
     parameters are left out of the optimizer, so weight decay cannot move them.
+  - **Decided before any ResNet-18 was trained (2026-12-05):** partial fine-tuning trains
+    `layer4` only, and the learning rates and shared settings below are kept as written.
   - **Learning rates (a design choice, not tuned):** the trained-from-scratch parts use the
     small CNN's 1e-3 (the head in (a), the whole network in (d)). Fine-tuning pretrained
     weights uses 1e-4, so the ImageNet features are adapted rather than overwritten
