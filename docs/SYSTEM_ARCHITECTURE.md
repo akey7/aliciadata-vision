@@ -1067,9 +1067,8 @@ the photos, alongside the classical baselines. The numbers come from the human's
 
 The photo ROC-AUC comes from the re-run that ranks by raw logits ("Logits and the photo
 diagnostic" below). The first run, ranking by saturated probabilities, gave 0.498 ± 0.003.
-The test-split ROC-AUC values are from the first run, whose test probabilities were not
-saturated.
-<!-- TODO(human): confirm the test-split ROC-AUC values against the re-run's metrics.csv. -->
+The test-split values were checked against the re-run's `metrics.csv` (logit-ranked) and
+are unchanged at the precision shown: the test probabilities were not saturated.
 
 For comparison, gradient boosting on HOG scored 0.588 on the test split and 0.556 on the
 photos (section 9, "Baseline evaluation results").
