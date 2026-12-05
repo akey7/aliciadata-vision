@@ -13,6 +13,7 @@ from pydantic import ValidationError
 from torch.utils.data import DataLoader, TensorDataset
 
 from aliciadata_vision.models.networks import SmallCNNConfig, build_network
+from aliciadata_vision.training import train as train_module
 from aliciadata_vision.training.config import CNNExperimentConfig, load_cnn_config
 from aliciadata_vision.training.train import (
     filter_styles,
@@ -135,6 +136,23 @@ def test_run_writes_outputs_without_touching_test(tmp_path: Path) -> None:
     assert checkpoint["network_config"]["widths"] == [4, 8]
     assert checkpoint["config_hash"] == summary["config_hash"]
     assert "model_state" in checkpoint and "optimizer_state" in checkpoint
+
+
+def test_run_records_one_commit_for_all_seeds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A commit made while training runs must not show up in the later seeds' records.
+    commits = iter(["first", "second", "third"])
+    monkeypatch.setattr(train_module, "git_commit", lambda: next(commits))
+    data_dir, out = tmp_path / "data", tmp_path / "output"
+    _dataset(data_dir)
+    summaries = run(_config(tmp_path), data_dir=data_dir, output_dir=out)
+    assert [s["git_commit"] for s in summaries] == ["first", "first"]
+    for seed in (0, 1):
+        environment = json.loads(
+            (seed_dir(out, "unit_cnn", seed) / "environment.json").read_text(encoding="utf-8")
+        )
+        assert environment["git_commit"] == "first"
 
 
 def test_same_seed_reproduces(tmp_path: Path) -> None:

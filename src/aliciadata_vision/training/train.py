@@ -280,8 +280,19 @@ def train_seed(
     data_dir: Path,
     output_dir: Path,
     overwrite: bool = False,
+    commit: str | None = None,
 ) -> dict[str, Any]:
     """Train one seed of ``config`` and write its run folder.
+
+    Args:
+        config: The experiment.
+        seed: The seed to train.
+        data_dir: The ``data/`` root.
+        output_dir: The ``output/`` root.
+        overwrite: Replace an existing run folder.
+        commit: Git commit to record. :func:`run` reads it once when it starts, because
+            the code is loaded once per process: a commit made while training runs must
+            not be recorded for the later seeds. None = read it now.
 
     Returns:
         The run summary (also written to ``summary.json``).
@@ -351,7 +362,8 @@ def train_seed(
     (run_dir / "config.resolved.yaml").write_text(
         yaml.safe_dump(resolved, sort_keys=False), encoding="utf-8"
     )
-    commit = git_commit()
+    if commit is None:
+        commit = git_commit()
     environment = {
         **environment_summary(),
         "device": describe_device(device),
@@ -498,8 +510,16 @@ def run(
     unknown = sorted(set(chosen) - set(config.seeds))
     if unknown:
         raise ValueError(f"seeds {unknown} are not in the config's seeds {list(config.seeds)}")
+    commit = git_commit()  # once: every seed runs the code loaded at this moment
     return [
-        train_seed(config, seed, data_dir=data_dir, output_dir=output_dir, overwrite=overwrite)
+        train_seed(
+            config,
+            seed,
+            data_dir=data_dir,
+            output_dir=output_dir,
+            overwrite=overwrite,
+            commit=commit,
+        )
         for seed in chosen
     ]
 
