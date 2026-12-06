@@ -584,7 +584,34 @@ This writes `output/attribution/gradcam_full_degradation/`:
 - photo `edge_mass` per vote outcome (`summary_photos.csv`);
 - contact sheets with Grad-CAM overlays, for test positives and for photos per vote outcome.
 
-<!-- TODO: list the remaining experiment configs (learning curves, robustness) once they exist. -->
+### Robustness to test-time corruptions (stage F2)
+
+Scores the six trained regimes on the synthetic test split, clean and under 14 corruptions
+at several severities, without retraining (see
+[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#9-evaluation-planned), "Robustness to
+test-time corruptions"). Every experiment in the config must already be trained. Their
+photo evaluations are read, if present, for an exploratory comparison; the photos
+themselves are not used.
+
+```bash
+uv run python -m aliciadata_vision.evaluation.robustness --config configs/robustness/corruptions_v1.yaml
+```
+
+This writes `output/robustness/corruptions_v1/`:
+- the conditions and the images each keeps (`conditions.csv`);
+- per-seed metrics (`metrics.csv`) and degradation curves (`curves.csv`);
+- robustness per kind and per scope (`robustness_summary.csv`);
+- the pre-declared primary comparison (`primary.json`);
+- the exploratory comparison with photo accuracy (`photo_relation.csv`,
+  `photo_correlation.csv`);
+- every logit (`logits.npz`);
+- example figures of the corruptions (`examples/`).
+
+It scores about 30 networks on 1,680 images under 63 conditions, roughly 3 million
+forward passes: expect tens of minutes on a GPU. It refuses to replace earlier results
+unless you add `--overwrite`.
+
+<!-- TODO: list the remaining experiment configs (learning curves) once they exist. -->
 
 ### Outputs
 
