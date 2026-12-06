@@ -350,6 +350,11 @@ If anything breaks a rule, it stops with one message that lists every problem:
 
 Identical photos are only reported. Deciding which copy and label are right is up to you.
 
+**Update, 2026-12-06 (photo set v2):** one photo was moved from `1_benzene_ring` to
+`0_non_benzene_ring` after the error review, so the set is now 199 / 197. See the photo-set
+change log in [SYSTEM_ARCHITECTURE.md, section 10](SYSTEM_ARCHITECTURE.md#photo-set-change-log).
+The original check, below, describes v1.
+
 The check passed on 2026-12-04 with **396 photos**: 198 in `0_non_benzene_ring` and 198
 in `1_benzene_ring`, so the classes are exactly balanced. It found no layout problems and
 no identical files.

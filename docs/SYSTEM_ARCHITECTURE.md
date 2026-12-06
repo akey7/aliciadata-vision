@@ -1013,6 +1013,10 @@ Limitations of this result:
 
 ## 9. Evaluation (planned)
 
+> **Photo-set version.** Photo results in this section and in section 8 dated before
+> 2026-12-06 use photo set v1 (198 / 198). One photo was moved to the other class folder
+> afterwards (v2, 199 / 197). See the photo-set change log in section 10.
+
 ### Shortcut-cue baselines (implemented)
 
 Before any CNN is trained, `aliciadata_vision.evaluation.cue_baselines` measures how much of
@@ -1750,6 +1754,44 @@ the human decides what, if anything, to do about it.
 
 (This replaces an earlier plan, decided 2026-12-04, for a browsable review sheet with a
 blinding option and a `your_label_judgment` column in the review file.)
+
+### Photo-set change log
+
+Every change to the class folders after models were evaluated on them is listed here. The
+human makes these changes; no code does. Each evaluation's `photo_index.csv` records the
+path, label and file hash of every photo it scored, so any run can be matched to its
+version of the set.
+
+| Version | Date | Photos (0 / 1) | Change |
+|---|---|---|---|
+| v1 | 2026-12-04 | 396 (198 / 198) | Initial sort, made before any model was trained. |
+| v2 | 2026-12-06 | 396 (199 / 197) | One photo moved: `1_benzene_ring/benzene_ring.9896.jpg` → `0_non_benzene_ring/non_benzene_ring.9896.jpg`. |
+
+**The v2 change in detail.**
+- **The photo:** a steroid skeleton (the visible caption begins "Cholest…"). It has no benzene
+  ring, so by the label definition (section 3) it is a negative. The human judged it to
+  have been filed in the wrong folder.
+- **How it was found:** in the error review. It appeared as a false negative on the stage
+  E contact sheet of `resnet18_full_mixed_degrade`.
+- **What was not done:**
+  - No other photo was moved or deleted.
+  - The classes were not re-balanced. Balanced accuracy, ROC-AUC and MCC work at
+    199 / 197.
+
+**Consequences.**
+- **Every regime is re-scored on v2,** not only the one whose error led to the fix. The
+  change does not affect all models the same way:
+  - `resnet18_full_mixed_degrade` called the photo negative, so it gains a correct answer.
+  - `resnet18_full_mixed` called it positive, so it loses one (a TP becomes an FP).
+
+  The F1 primary comparison is between exactly these two models.
+- **Bias from correcting only errors:** the mislabel was found because a model disagreed
+  with it. Mislabels that the models happen to agree with are not looked for in an error
+  review. So corrections found this way tend to raise the reported scores. Only the errors
+  of the stage E sheets had been inspected when this change was made.
+- **Results recorded before 2026-12-06 use v1.** This applies to the results in sections 8
+  and 9, and to the stage E results in this section. They are kept as they were, and v2
+  results are added beside them, labelled "photo set v2". <!-- TODO(human): add the v2 results after the re-runs. -->
 
 ### Majority vote over seeds (stage E)
 
