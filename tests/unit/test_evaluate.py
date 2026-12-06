@@ -10,7 +10,7 @@ import yaml
 from PIL import Image
 
 from aliciadata_vision.data.photos import PhotoSetConfig
-from aliciadata_vision.evaluation import evaluate, photo_diagnostics
+from aliciadata_vision.evaluation import evaluate, majority_vote, photo_diagnostics
 from aliciadata_vision.evaluation.evaluate import evaluate_scores, seed_summary, slice_masks
 from aliciadata_vision.training import fit_baselines, train
 from aliciadata_vision.training.config import BaselineExperimentConfig, CNNExperimentConfig
@@ -354,7 +354,9 @@ def test_seed_summary_mean_and_sd() -> None:
     assert table["balanced_accuracy_sd"] == pytest.approx(np.std([0.6, 0.8], ddof=1))
 
 
-def _cnn_config(tmp_path: Path, *, primary: bool = True) -> CNNExperimentConfig:
+def _cnn_config(
+    tmp_path: Path, *, primary: bool = True, seeds: tuple[int, ...] = (0, 1)
+) -> CNNExperimentConfig:
     """Uses the data config written by :func:`_config` (via the ``fitted`` fixture)."""
     preprocess = tmp_path / "cnn_preprocess.yaml"
     preprocess.write_text("image_size: 64\nchannels: 1\nnormalize: none\n", encoding="utf-8")
@@ -365,7 +367,7 @@ def _cnn_config(tmp_path: Path, *, primary: bool = True) -> CNNExperimentConfig:
     return CNNExperimentConfig.model_validate(
         {
             "name": "unit_cnn",
-            "seeds": [0, 1],
+            "seeds": list(seeds),
             "data_config": str(tmp_path / "data.yaml"),
             "preprocess_config": str(preprocess),
             "network_config": str(network),
@@ -510,3 +512,84 @@ def test_run_needs_fitted_models(tmp_path: Path) -> None:
             output_dir=tmp_path / "output",
             n_bootstrap=5,
         )
+
+
+def test_majority_vote_end_to_end(
+    tmp_path: Path, fitted: tuple[BaselineExperimentConfig, Path, Path]
+) -> None:
+    baselines, data_dir, out = fitted
+    cnn = _cnn_config(tmp_path, primary=False, seeds=(0, 1, 2))
+    with pytest.raises(FileNotFoundError, match="Evaluate first"):
+        majority_vote.run(cnn, PHOTO_CONFIG, data_dir=data_dir, output_dir=out)
+    train.run(cnn, data_dir=data_dir, output_dir=out)
+    evaluate.run_cnn(
+        cnn, PHOTO_CONFIG, data_dir=data_dir, output_dir=out, baselines=baselines, n_bootstrap=10
+    )
+    # The human's optional review file: read, never written.
+    reviews = tmp_path / "reviews"
+    reviews.mkdir()
+    review_file = reviews / "unit_cnn_vote.csv"
+    review_file.write_text(
+        "image_id,error_category,notes\n0_non_benzene_ring/non_benzene_ring.0000.png,other,x\n",
+        encoding="utf-8",
+    )
+    before = review_file.read_bytes()
+    summary = majority_vote.run(
+        cnn,
+        PHOTO_CONFIG,
+        data_dir=data_dir,
+        output_dir=out,
+        reviews_dir=reviews,
+        n_bootstrap=10,
+        sample_correct=2,
+    )
+    assert review_file.read_bytes() == before
+
+    result = out / "evaluation" / "unit_cnn" / majority_vote.VOTE_SUBDIR
+    for name in (*majority_vote.OUTPUT_FILES, majority_vote.REVIEW_COUNTS_FILE):
+        assert (result / name).is_file(), name
+
+    votes = pd.read_csv(result / "votes_photos.csv")
+    assert len(votes) == 6
+    # Ground truth is the class folder: the integer prefix of each photo's path.
+    assert (votes["label"] == votes["image_id"].str.split("/").str[0].str[0].astype(int)).all()
+    predictions = pd.read_csv(out / "evaluation" / "unit_cnn" / "predictions_photos.csv")
+    seeds = predictions[predictions["model"].str.startswith("unit_cnn_seed")]
+    expected_votes = seeds.groupby("image_id", sort=False)["predicted"].sum()
+    assert votes["votes"].tolist() == expected_votes.loc[votes["image_id"]].tolist()
+    assert (votes["vote"] == (votes["votes"] >= 2)).all()
+
+    comparisons = pd.read_csv(result / "comparisons.csv")
+    assert len(comparisons) == 2 * (3 + 2)  # 3 seeds + 2 baselines, on each dataset
+    assert set(comparisons["model_a"]) == {"unit_cnn_vote"}
+
+    sheets = summary["contact_sheets"]["files"]
+    for outcome in majority_vote.OUTCOMES:
+        n = int((votes["outcome"] == outcome).sum())
+        assert bool(sheets[outcome]) == (n > 0)
+        for file_name in sheets[outcome]:
+            assert (result / majority_vote.CONTACT_SUBDIR / file_name).is_file()
+
+    counts = pd.read_csv(result / majority_vote.REVIEW_COUNTS_FILE)
+    assert counts["n"].sum() == 6
+    assert "other" in set(counts["error_category"])
+
+    registry = pd.read_csv(out / "evaluation" / "photo_evaluations.csv")
+    assert registry["model"].iloc[-1] == "unit_cnn_vote"
+
+    with pytest.raises(FileExistsError, match="--overwrite"):
+        majority_vote.run(cnn, PHOTO_CONFIG, data_dir=data_dir, output_dir=out)
+    # Without a review file, a stale count table is removed.
+    majority_vote.run(
+        cnn,
+        PHOTO_CONFIG,
+        data_dir=data_dir,
+        output_dir=out,
+        reviews_dir=tmp_path / "no_reviews",
+        n_bootstrap=5,
+        overwrite=True,
+    )
+    assert not (result / majority_vote.REVIEW_COUNTS_FILE).exists()
+    even = cnn.model_copy(update={"seeds": (0, 1)})
+    with pytest.raises(ValueError, match="odd number"):
+        majority_vote.run(even, PHOTO_CONFIG, data_dir=data_dir, output_dir=out, overwrite=True)

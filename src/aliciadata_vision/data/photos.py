@@ -55,7 +55,7 @@ class PhotoSetConfig(BaseModel):
         extensions: Accepted file extensions, matched case-insensitively.
         ignored_names: File names skipped besides hidden files (e.g. Windows' ``Thumbs.db``).
         sources: The books the photos come from: one list for the whole set (there is no
-            per-photo source). Shown in the docs and the review sheet.
+            per-photo source). Shown in the docs and the contact-sheet headers.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)

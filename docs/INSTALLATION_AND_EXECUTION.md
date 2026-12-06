@@ -359,13 +359,17 @@ or camera, crop each to roughly one diagram, convert to grayscale and even out t
 sort them into the two class folders using the label definition above, and aim for a similar
 number of images in each class.
 
-**Reviewing the model's classifications.** After a photo-set evaluation, record your review
-in `reviews/<run id>.csv` at the repository root (create the folder the first time). It has
-one row per photo and the columns `image_id`, `your_label_judgment` (`1`, `0` or `unsure`),
-`error_category` (empty if the model was right; otherwise `caption_text`,
-`unusual_depiction`, `label_ambiguous`, `poor_photo_quality` or `other`) and `notes`. The
-file is yours: code only reads it. Full description: [SYSTEM_ARCHITECTURE.md, section
-10](SYSTEM_ARCHITECTURE.md#10-human-review-of-photo-classifications-planned).
+**Ground truth and error review.** The class folders are the labels: sorting the photos into
+`0_non_benzene_ring/` and `1_benzene_ring/` is the whole labelling step, and evaluation
+compares every prediction with them automatically. There is nothing to classify by hand
+afterwards. To look at the errors, run the majority vote (section 4, "Majority vote and
+contact sheets") and open its contact sheets. Optionally, record why photos were
+misclassified in `reviews/<experiment>_vote.csv` at the repository root (create the folder
+the first time), with the columns `image_id`, `error_category` (empty, or `caption_text`,
+`unusual_depiction`, `label_ambiguous`, `poor_photo_quality` or `other`) and `notes`; only
+the photos you annotate need a row. The file is yours: code only reads it, and re-running
+the vote with `--overwrite` counts the categories. Full description:
+[SYSTEM_ARCHITECTURE.md, section 10](SYSTEM_ARCHITECTURE.md#10-photo-ground-truth-and-error-review).
 
 ---
 
@@ -516,14 +520,36 @@ uv run python -m aliciadata_vision.evaluation.evaluate --experiment configs/expe
 
 All four regimes are reported, whatever the results.
 
+### Majority vote and contact sheets (stage E)
+
+Combine an evaluated experiment's seeds (an odd number) by majority vote, score the vote
+against the photo class folders, and draw contact sheets of the photos per outcome. This
+reads an existing evaluation and chooses nothing. Run it for every ResNet-18 regime, so
+the ensemble result of one regime is not reported in isolation:
+
+```bash
+uv run python -m aliciadata_vision.evaluation.majority_vote --experiment configs/experiment/resnet18_frozen_mixed.yaml --photos configs/photos/textbook.yaml
+uv run python -m aliciadata_vision.evaluation.majority_vote --experiment configs/experiment/resnet18_partial_mixed.yaml --photos configs/photos/textbook.yaml
+uv run python -m aliciadata_vision.evaluation.majority_vote --experiment configs/experiment/resnet18_full_mixed.yaml --photos configs/photos/textbook.yaml
+uv run python -m aliciadata_vision.evaluation.majority_vote --experiment configs/experiment/resnet18_scratch_mixed.yaml --photos configs/photos/textbook.yaml
+```
+
+Each writes `output/evaluation/<experiment name>/vote/`: per-image votes, metrics with
+CIs, paired comparisons with each seed (and the baselines, if they were evaluated
+alongside), the synthetic-to-real gap, and `contact_sheets/` (every false positive and
+false negative, plus a seeded random sample of 48 correct photos per class;
+`--sample-correct` changes the sample size). Add `--overwrite` to replace earlier outputs,
+for example after writing a review file.
+
 <!-- TODO: list the remaining experiment configs (transfer learning, learning curves, robustness, interpretability) once they exist. -->
 
 ### Outputs
 
 Each run directory will contain the resolved config, an environment summary (Python, torch,
 torchvision, device), the git commit, the seed, metrics, checkpoints, and figures. Photo-set
-evaluation also writes a per-image predictions table, attribution overlays, and a review sheet
-for the human review. See
+evaluation also writes a per-image predictions table, scored against the photo class
+folders; the majority vote adds contact sheets of the errors (attribution overlays will be
+added in stage F). See
 [SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#12-run-directory-layout) for the layout.
 
 ---

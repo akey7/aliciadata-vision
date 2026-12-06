@@ -34,8 +34,8 @@ flowchart LR
     H --> I[Evaluation]
 
     I --> J[Synthetic test:<br/>metrics, robustness,<br/>localization scores]
-    I --> K[Photos:<br/>metrics with CIs,<br/>predictions, overlays,<br/>review sheet]
-    K --> L[Human review<br/>review file owned<br/>by the human]
+    I --> K[Photos vs folder labels:<br/>metrics with CIs,<br/>predictions, seed vote,<br/>contact sheets]
+    K --> L[Error review<br/>optional error categories<br/>owned by the human]
 ```
 
 The photographs are never used for training, model selection, early stopping, threshold
@@ -438,7 +438,7 @@ Validation. The loader checks everything, then raises one error that lists every
 `Preprocessor` as the synthetic images.
 
 Photos carry no per-photo metadata beyond the label. The textbook sources are one list for
-the whole set, kept in the docs and shown in the review sheet header.
+the whole set, kept in the docs and shown in the contact-sheet headers.
 
 **Depiction convention.** According to the human who assembled the set, the photographed
 diagrams draw benzene rings with alternating double bonds; none uses an inscribed circle.
@@ -1023,7 +1023,7 @@ Outputs (`output/evaluation/<experiment name>/`):
 | File | Content |
 |---|---|
 | `predictions_test.csv` | one row per model and test image: probability, prediction, correctness, and the slice columns (`aromatic_style`, `has_aromatic_ring`, ring/non-ring heteroatoms, `heavy_atoms`) for later slicing |
-| `predictions_photos.csv` | one row per model and photo: `run_id`, `model`, `image_id`, `file_path`, true label, class name, probability, prediction, correctness (the input to the human review, section 10) |
+| `predictions_photos.csv` | one row per model and photo: `run_id`, `model`, `image_id`, `file_path`, true label, class name, probability, prediction, correctness (the input to the majority vote and error review, section 10) |
 | `metrics.csv` | one row per model, dataset and slice |
 | `comparisons.csv` | pairwise tests, raw and Holm-adjusted |
 | `calibration.csv` | reliability-diagram rows (bin, count, mean confidence, accuracy) |
@@ -1428,42 +1428,88 @@ conditions were suggested by photo statistics, and the write-up must say so.
 
 ---
 
-## 10. Human review of photo classifications (planned)
+## 10. Photo ground truth and error review
 
-Photo-set evaluation writes, into the run directory:
+**Ground truth: the class folders (decided 2026-12-06).** Each photo's label is the class
+folder it sits in (`0_non_benzene_ring/` or `1_benzene_ring/`, section 5). The human sorted
+the photos into these folders, using the label definition of section 3, before any model was
+trained. That sort is therefore an independent judgment, made blind to every model's output,
+and it is the only label the photos need. There is **no manual labelling step**: no review
+web page, no blinding option, and no second per-photo judgment. Evaluation compares every
+prediction with the folder label automatically. No code changes a label. If the models
+consistently disagree with a photo's folder label, the photo is listed among the errors, and
+the human decides what, if anything, to do about it.
 
-- a per-image predictions table (`image_id`, `file_path`, true label, predicted label,
-  probability, model/run ID);
-- an attribution overlay per photo;
-- a browsable review sheet grouping images into true positives, true negatives, false
-  positives, and false negatives, with the predicted probability beside each image. A
-  **blinding** option hides predictions so the reviewer can record a judgment first.
+(This replaces an earlier plan, decided 2026-12-04, for a browsable review sheet with a
+blinding option and a `your_label_judgment` column in the review file.)
 
-The reviewer records notes (for example error categories such as "caption text", "unusual
-depiction", "label ambiguous", "poor photo quality") in a separate review file they own.
-Analysis code may read that file to count errors by category, but never changes labels.
+### Majority vote over seeds (stage E)
 
-**Review file (decided 2026-12-04).**
+`aliciadata_vision.evaluation.majority_vote` combines the seeds of one evaluated CNN
+experiment. It reads `output/evaluation/<experiment>/predictions_*.csv` and chooses nothing:
+no model, threshold, or seed is selected, and the photos are used for scoring only.
 
-- **Location:** `reviews/<run id>.csv` at the repository root, one file per reviewed run.
-  The run ID is the same one as in the predictions table. The folder is outside `output/`
-  because review files are written by hand, while `output/` holds only generated files. No
-  code creates or edits these files. The reviewer creates the folder and the files.
-- **Format:** CSV, UTF-8, one row per reviewed photo, with these columns:
+| Quantity | Definition | Used for |
+|---|---|---|
+| `votes` | number of seeds predicting class 1 (probability ≥ 0.5) | |
+| `vote` | 1 if `votes` is more than half of the seeds; the number of seeds must be odd, so there are no ties | balanced accuracy, accuracy, F1, MCC, confusion counts |
+| `mean_logit` | mean raw logit over the seeds | ROC-AUC, PR-AUC (`votes` takes only *n* + 1 values, too coarse to rank) |
+| `ensemble_probability` | sigmoid of `mean_logit` | shown on the contact sheets only |
+| `unanimous` | all seeds agree | counting confident errors |
+| `outcome` | `TP`, `TN`, `FP`, or `FN` against the folder label | contact sheets, error counts |
 
-  | Column | Content |
-  |---|---|
-  | `image_id` | the photo's ID, exactly as in the predictions table |
-  | `your_label_judgment` | the reviewer's own reading of the diagram: `1` (benzene ring), `0` (no benzene ring) or `unsure`. With blinding on, it is recorded before the model's answer is shown |
-  | `error_category` | empty if the model was right. Otherwise one of `caption_text`, `unusual_depiction`, `label_ambiguous`, `poor_photo_quality`, `other` |
-  | `notes` | free text |
+Confidence intervals are 95% bootstraps, resampling molecules on the test split and single
+photos on the photo set (as in section 9). The vote is compared on the same images with
+every other model in the evaluation: each seed, and the baselines if they were evaluated
+alongside. The comparisons use an exact McNemar test and a paired bootstrap of the
+balanced-accuracy difference, Holm-adjusted per dataset. They are exploratory. The
+synthetic-to-real gap is reported for the vote as well. The vote's photo result is appended
+to `output/evaluation/photo_evaluations.csv` with every other photo evaluation.
 
-- **How it is used:** analysis code reads the file to count errors by category and to
-  compare the reviewer's judgment with the folder label. It never writes to the file and
-  never changes a photo's label. Where the judgment and the folder label disagree, that
-  is reported as such, and the reviewer decides what to do about it.
-- **Version control:** the files contain IDs and notes, not images. Whether to commit them
-  is the human's choice.
+**Which experiments.** The human chose ResNet-18 full fine-tuning for the vote and the error
+review. That regime was named after its photo results had been seen, so choosing it is a
+choice made with the test set in view. The rule "highest mean synthetic validation balanced
+accuracy" also picks it, but only narrowly (0.968 ± 0.003 vs 0.965 ± 0.003 for scratch,
+section 7). To keep the ensemble result from being cherry-picked, compute the vote for all
+four ResNet-18 regimes and report every one. The contact sheets and error analysis are
+inspected for full fine-tuning. <!-- TODO(human): confirm which regimes were voted and
+reported. -->
+
+### Contact sheets
+
+Static PNG grids in `vote/contact_sheets/`, one set per outcome (`FP_01.png`, `FN_01.png`,
+`TP_01.png`, `TN_01.png`, ...; 48 photos per page). Each photo is shown as stored (EXIF
+orientation fixed, grayscale, no contrast stretch), with its file name, vote count, and
+ensemble probability. The header names the experiment, the outcome, and the textbook
+sources. Selection rule, fixed in advance (CLAUDE.md, section 8):
+
+- `FP` and `FN`: every photo, most confident first (FP by descending `mean_logit`, FN by
+  ascending).
+- `TP` and `TN`: a seeded random sample of at most 48 photos (`--sample-correct`; seed = the
+  experiment's first seed), sorted the same way.
+
+They are for looking at the errors, not for labelling. Attribution overlays (stage F) will be
+added to them.
+
+### Optional error categories
+
+If the human wants to record *why* photos were misclassified, they write
+`reviews/<experiment>_vote.csv` at the repository root. The folder is outside `output/`
+because the file is written by hand, while `output/` holds only generated files. No code
+creates or edits it.
+
+| Column | Content |
+|---|---|
+| `image_id` | the photo's ID, exactly as in `votes_photos.csv` |
+| `error_category` | empty, or one of `caption_text`, `unusual_depiction`, `label_ambiguous`, `poor_photo_quality`, `other` |
+| `notes` | free text (not analysed) |
+
+Only the photos the human wants to annotate need a row. When the file exists, the vote
+script validates it (fails on unknown IDs, duplicates, or categories) and writes
+`review_counts.csv`: the number of photos per outcome and category, with unannotated photos
+counted as `(none recorded)`. The file carries no label column, and nothing in it changes a
+label. Error analysis is reported by outcome and category with counts, never with
+hand-picked examples. Whether to commit the review files is the human's choice.
 
 ---
 
@@ -1521,14 +1567,21 @@ output/
         ├── seed_summary.csv, primary.json   # CNN experiments only
         ├── photo_index.csv
         ├── summary.json
-        └── diagnostics/             # photo diagnostic, CNN experiments (section 9)
-            ├── image_stats.csv, group_summary.csv
-            ├── correlations.csv, coverage.csv
-            └── summary.json
+        ├── diagnostics/             # photo diagnostic, CNN experiments (section 9)
+        │   ├── image_stats.csv, group_summary.csv
+        │   ├── correlations.csv, coverage.csv
+        │   └── summary.json
+        └── vote/                    # majority vote over seeds, CNN experiments (section 10)
+            ├── votes_test.csv, votes_photos.csv
+            ├── metrics.csv, comparisons.csv, gap.csv
+            ├── review_counts.csv    # only if reviews/<experiment>_vote.csv exists
+            ├── summary.json
+            └── contact_sheets/FP_01.png, FN_01.png, TP_01.png, TN_01.png, ...
 ```
 
-Attribution overlays and the review sheet (stages E and F) will be added under
-`evaluation/<experiment>/`.
+The human's optional error-category files live outside `output/`, in `reviews/` at the
+repository root (section 10). Attribution overlays (stage F) will be added to the contact
+sheets.
 
 ---
 
@@ -1558,7 +1611,7 @@ Attribution overlays and the review sheet (stages E and F) will be added under
   measured only on synthetic images.
 - **Photo confounds cannot be measured statistically.** Captions, crop, shadows, viewing
   angle, focus, and residual paper tone are not recorded per photo. They are examined only
-  through attribution overlays and the human review. All photos come from one textbook and
+  through attribution overlays and the contact sheets of errors. All photos come from one textbook and
   its solutions manual (both 2003) and were taken with one camera. Book and era therefore
   cannot differ by class, but results describe that book's style. The photos were made
   grayscale and contrast-adjusted, which removes colour cast. Shadows and angles vary on
