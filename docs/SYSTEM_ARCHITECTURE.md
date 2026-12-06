@@ -1472,8 +1472,75 @@ choice made with the test set in view. The rule "highest mean synthetic validati
 accuracy" also picks it, but only narrowly (0.968 ± 0.003 vs 0.965 ± 0.003 for scratch,
 section 7). To keep the ensemble result from being cherry-picked, compute the vote for all
 four ResNet-18 regimes and report every one. The contact sheets and error analysis are
-inspected for full fine-tuning. <!-- TODO(human): confirm which regimes were voted and
-reported. -->
+inspected for full fine-tuning. The vote was run for all four regimes (2026-12-06); every
+result is below.
+
+### Majority-vote results (ResNet-18, 2026-12-06)
+
+From the human's runs (`output/evaluation/resnet18_<regime>_mixed/vote/`). Five seeds per
+regime, the same 1,680 test images and 396 photos as in section 9, 2,000 bootstrap
+resamples. All exploratory: no primary comparison was declared for these experiments.
+
+| Regime | Test BA | Photo BA (95% CI) | Photo ROC-AUC (95% CI) | Photo FP / FN | Gap (95% CI) | Photo BA, single-seed mean ± SD (section 9) |
+|---|---|---|---|---|---|---|
+| (a) frozen + head | 0.713 | 0.553 (0.529–0.579) | 0.710 (0.661–0.759) | 173 / 4 | 0.160 (0.125–0.194) | 0.552 |
+| (b) partial (`layer4`) | 0.885 | 0.697 (0.661–0.734) | 0.854 (0.818–0.891) | 114 / 6 | 0.188 (0.147–0.228) | 0.684 ± 0.030 |
+| (c) full | 0.971 | 0.801 (0.766–0.834) | 0.918 (0.892–0.942) | 74 / 5 | 0.171 (0.135–0.206) | 0.720 ± 0.134 |
+| (d) scratch | 0.970 | 0.518 (0.495–0.541) | 0.608 (0.555–0.660) | 9 / 182 | 0.453 (0.426–0.478) | 0.504 |
+
+BA = balanced accuracy (from the vote); ROC-AUC from the mean logit. Gap = test BA minus
+photo BA.
+
+Seed agreement on the photos (all five seeds give the same answer):
+
+| Regime | Unanimous photos | Of which wrong |
+|---|---|---|
+| (a) frozen + head | 373 | 168 |
+| (b) partial | 293 | 79 |
+| (c) full | 149 | 9 |
+| (d) scratch | 0 | 0 |
+
+Vote vs each seed on the photos (paired bootstrap of the BA difference, Holm-adjusted over
+the nine comparisons of each regime: five seeds and four baselines):
+
+- **(c) full:** the vote is better than seed 1 (+0.184, 95% CI 0.148–0.220) and seed 2
+  (+0.242, 0.208–0.279), and **worse than seed 3** (−0.093, −0.125 to −0.063; Holm
+  p < 0.001). Against seeds 0 and 4 the differences (+0.030, +0.040) are not significant
+  after correction (Holm p = 0.118). The vote does not reach the best seed (0.894); it
+  removes the worst ones.
+- **(b) partial:** better than seed 0 (+0.056, 0.027–0.085; Holm p < 0.001). Against
+  seed 2 (+0.030, 0.005–0.056) the difference is not significant after correction (Holm
+  p = 0.052); no significant difference from seeds 1, 3, 4.
+- **(a) frozen:** within ±0.023 of every seed; only seed 3 differs before correction
+  (Holm p = 0.054).
+- **(d) scratch:** no photo is unanimous. The seeds split into two that call nearly every
+  photo positive (seeds 0 and 3) and three that call nearly every photo negative, so the
+  vote equals the negative-leaning majority: identical to seed 4, and within ±0.018 of every
+  seed (none significant).
+
+Vote vs the strongest classical baseline (gradient boosting on HOG) on the photos: (c)
++0.245 (0.192–0.300), (b) +0.141 (0.088–0.192), (a) −0.003 (−0.052 to 0.045), (d) −0.038
+(−0.085 to 0.009). (c) and (b) are significant after Holm correction; (a) and (d) are not.
+
+What these results support:
+
+- **Voting helps most where the seeds disagree.** Full fine-tuning had the largest seed
+  spread on the photos; its vote is 0.08 above the single-seed mean and its photo ROC-AUC
+  from the mean logit (0.918) is above the single-seed mean (0.857, section 9). It is still a 5-model ensemble, not a single model: it costs five times the
+  inference, and the comparison with single models is not like for like.
+- **The pretrained regimes' errors are almost all false positives** (74–173 FP vs 4–6 FN):
+  non-benzene photos called "benzene ring". The ranking is much better than the decisions
+  (ROC-AUC 0.918 vs BA 0.801 for full), consistent with the logit shift on photos seen in
+  section 9. Fixing the threshold on photos would be selection on the test set; a shift
+  must be addressed on synthetic data (stage F), not by tuning here.
+- **The vote does not rescue scratch training.** Its seeds saturate the photos to
+  arbitrary sides (section 9), and the vote inherits whichever side has the majority.
+- **The synthetic-to-real gap stays at 0.16–0.19 for every pretrained regime**, vote or no
+  vote, against 0.45 for scratch.
+- **Caveat on the choice of regime.** Full fine-tuning was chosen for the error review after
+  its photo results had been seen (see "Which experiments" above). The contact sheets of its
+  74 false positives and 5 false negatives are the input to the error review; error
+  categories, if the human records them, will be added here.
 
 ### Contact sheets
 
