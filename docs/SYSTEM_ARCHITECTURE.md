@@ -1015,7 +1015,8 @@ Limitations of this result:
 
 > **Photo-set version.** Photo results in this section and in section 8 dated before
 > 2026-12-06 use photo set v1 (198 / 198). One photo was moved to the other class folder
-> afterwards (v2, 199 / 197). See the photo-set change log in section 10.
+> afterwards (v2, 199 / 197). The v2 re-scores of every model, and the comparison with v1,
+> are in the photo-set change log in section 10. No conclusion changed.
 
 ### Shortcut-cue baselines (implemented)
 
@@ -1791,7 +1792,66 @@ version of the set.
   of the stage E sheets had been inspected when this change was made.
 - **Results recorded before 2026-12-06 use v1.** This applies to the results in sections 8
   and 9, and to the stage E results in this section. They are kept as they were, and v2
-  results are added beside them, labelled "photo set v2". <!-- TODO(human): add the v2 results after the re-runs. -->
+  results are added beside them, labelled "photo set v2".
+
+**Re-scored on photo set v2 (2026-12-06).**
+- **What was re-run:** every photo evaluation, diagnostic, majority vote and attribution.
+- **What was not re-run:** no model was retrained, because the photos are never used in
+  training.
+- **Where v1 outputs are kept:** archived by the human in `output/archive/photos_v1/`.
+- **Photo evaluation log:** `photo_evaluations.csv` grew from 77 to 140 rows, so it holds
+  both versions.
+
+*How each model voted on the moved photo (seed-majority vote, or the single model for the
+baselines):*
+- **Called it "no benzene ring" (it gains a correct answer):**
+  - ResNet-18 frozen, partial, scratch, and full with degradation;
+  - with degradation, every seed's Grad-CAM map for it is empty: no evidence for
+    "benzene" anywhere.
+- **Called it "benzene ring" (it loses one):**
+  - ResNet-18 full without degradation, unanimously;
+  - its seed-mean map has its border share at 0.35, so the evidence it used is not mostly
+    at the border.
+
+*Pre-declared primary comparisons (photo balanced accuracy).*
+
+| Comparison | v1 | v2 |
+|---|---|---|
+| F1: degradation on − off (seed mean) | +0.153 (0.130 to 0.176) | +0.158 (0.137 to 0.180) |
+| D1: small CNN − `hgb_hog` | −0.056 (−0.100 to −0.011), p 0.016 | −0.058 (−0.103 to −0.015), p 0.009 |
+
+Neither conclusion changes.
+
+*Seed-mean photo balanced accuracy (± SD over 5 seeds).*
+
+| Experiment | v1 | v2 |
+|---|---|---|
+| Small CNN (mixed) | 0.499 ± 0.001 | 0.499 ± 0.001 |
+| ResNet-18 frozen | 0.552 ± 0.012 | 0.554 ± 0.014 |
+| ResNet-18 partial | 0.684 ± 0.030 | 0.688 ± 0.030 |
+| ResNet-18 full | 0.720 ± 0.134 | 0.718 ± 0.133 |
+| ResNet-18 scratch | 0.504 ± 0.008 | 0.504 ± 0.008 |
+| ResNet-18 full + degradation | 0.873 ± 0.011 | 0.876 ± 0.011 |
+
+*Majority vote (photo balanced accuracy, 95% CI; FP / FN).*
+
+| Regime | v1 | v2 |
+|---|---|---|
+| Frozen | 0.553 (0.529–0.579); 173 / 4 | 0.558 (0.534–0.584); 173 / 3 |
+| Partial | 0.697 (0.661–0.734); 114 / 6 | 0.701 (0.665–0.738); 114 / 5 |
+| Full | 0.801 (0.766–0.834); 74 / 5 | 0.799 (0.765–0.835); 75 / 5 |
+| Scratch | 0.518 (0.495–0.541); 9 / 182 | 0.518 (0.495–0.542); 9 / 181 |
+| Full + degradation | 0.891 (0.863–0.921); 35 / 8 | 0.894 (0.864–0.923); 35 / 7 |
+
+*Other results.*
+- **Baselines:** photo balanced accuracy moves by at most 0.002 (`hgb_hog` 0.556 → 0.557).
+- **Size of the change:** every shift is far smaller than its confidence interval, as
+  expected from one photo in 396.
+- **F3 attribution:** the synthetic half (`primary.json`, `summary.csv`, `sanity.csv`) is
+  identical to v1. In `summary_photos.csv`, only the cells of the moved photo change.
+  - Without degradation: FP goes from 74 to 75, TP from 193 to 192.
+  - With degradation: FN goes from 8 to 7, TN from 163 to 164. That model's one empty-map
+    FN was this photo, and it is now a TN.
 
 ### Majority vote over seeds (stage E)
 
