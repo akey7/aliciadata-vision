@@ -8,12 +8,17 @@ import pandas as pd
 import pytest
 import yaml
 from PIL import Image
+from pydantic import ValidationError
 
 from aliciadata_vision.data.photos import PhotoSetConfig
 from aliciadata_vision.evaluation import evaluate, majority_vote, photo_diagnostics
 from aliciadata_vision.evaluation.evaluate import evaluate_scores, seed_summary, slice_masks
 from aliciadata_vision.training import fit_baselines, train
-from aliciadata_vision.training.config import BaselineExperimentConfig, CNNExperimentConfig
+from aliciadata_vision.training.config import (
+    BaselineExperimentConfig,
+    CNNExperimentConfig,
+    PrimaryComparison,
+)
 
 PHOTO_CONFIG = PhotoSetConfig(name="photos", classes={0: "non_benzene_ring", 1: "benzene_ring"})
 # (smiles, n_heteroatoms, has_aromatic_ring) per class; ring heteroatoms: indole and pyridine.
@@ -476,6 +481,64 @@ def test_photo_diagnostic_needs_evaluation_and_logits(
     pd.read_csv(path).drop(columns="logit").to_csv(path, index=False)
     with pytest.raises(ValueError, match="re-run the evaluation"):
         photo_diagnostics.run(cnn, PHOTO_CONFIG, data_dir=data_dir, output_dir=out)
+
+
+def test_run_cnn_primary_against_reference_experiment(
+    tmp_path: Path, fitted: tuple[BaselineExperimentConfig, Path, Path]
+) -> None:
+    # Stage F1 design: an experiment vs another CNN experiment (e.g. degradation on vs off).
+    _, data_dir, out = fitted
+    reference = _cnn_config(tmp_path, primary=False).model_copy(update={"name": "unit_ref"})
+    reference_path = tmp_path / "reference.yaml"
+    reference_path.write_text(yaml.safe_dump(reference.model_dump(mode="json")), encoding="utf-8")
+    cnn = _cnn_config(tmp_path, primary=False).model_copy(
+        update={
+            "primary_comparison": PrimaryComparison(reference_experiment=reference_path),
+            "training": reference.training.model_copy(update={"learning_rate": 0.01}),
+        }
+    )
+    train.run(cnn, data_dir=data_dir, output_dir=out)
+    # The reference must be trained first.
+    with pytest.raises(FileNotFoundError, match="Train first"):
+        evaluate.run_cnn(cnn, PHOTO_CONFIG, data_dir=data_dir, output_dir=out, n_bootstrap=5)
+    train.run(reference, data_dir=data_dir, output_dir=out)
+    tables = evaluate.run_cnn(
+        cnn, PHOTO_CONFIG, data_dir=data_dir, output_dir=out, n_bootstrap=20, overwrite=True
+    )
+    # The reference is used only for the primary comparison, not added to the tables.
+    assert list(dict.fromkeys(tables.metrics["model"])) == ["unit_cnn_seed0", "unit_cnn_seed1"]
+    result = out / "evaluation" / "unit_cnn"
+    primary = json.loads((result / "primary.json").read_text(encoding="utf-8"))
+    assert (primary["reference"], primary["reference_kind"]) == ("unit_ref", "experiment")
+    assert primary["baseline"] is None and primary["baseline_value"] is None
+    assert len(primary["reference_per_seed"]) == 2
+    assert primary["reference_value"] == pytest.approx(np.mean(primary["reference_per_seed"]))
+    assert primary["difference"] == pytest.approx(
+        primary["experiment_mean"] - primary["reference_value"]
+    )
+    assert primary["difference_ci_low"] <= primary["difference_ci_high"]
+
+    # The reference per-seed values are the reference's own photo balanced accuracies.
+    evaluate.run_cnn(reference, PHOTO_CONFIG, data_dir=data_dir, output_dir=out, n_bootstrap=5)
+    own = pd.read_csv(out / "evaluation" / "unit_ref" / "metrics.csv")
+    own = own[(own["dataset"] == "photos") & (own["slice"] == "all")]
+    np.testing.assert_allclose(primary["reference_per_seed"], own["balanced_accuracy"])
+
+    self_reference = cnn.model_copy(
+        update={
+            "name": "unit_ref",
+            "primary_comparison": PrimaryComparison(reference_experiment=reference_path),
+        }
+    )
+    with pytest.raises(ValueError, match="its own reference"):
+        evaluate.run_cnn(self_reference, PHOTO_CONFIG, data_dir=data_dir, output_dir=out)
+
+
+def test_primary_comparison_needs_exactly_one_reference() -> None:
+    with pytest.raises(ValidationError, match="exactly one"):
+        PrimaryComparison()
+    with pytest.raises(ValidationError, match="exactly one"):
+        PrimaryComparison(baseline="b", reference_experiment=Path("x.yaml"))
 
 
 def test_run_cnn_needs_baselines_for_primary(

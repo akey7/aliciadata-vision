@@ -541,7 +541,28 @@ false negative, plus a seeded random sample of 48 correct photos per class;
 `--sample-correct` changes the sample size). Add `--overwrite` to replace earlier outputs,
 for example after writing a review file.
 
-<!-- TODO: list the remaining experiment configs (transfer learning, learning curves, robustness, interpretability) once they exist. -->
+### Photo-like degradation (stage F1)
+
+ResNet-18 full fine-tuning trained with photo-like degradation of the training images
+(`configs/augment/photo_degradation.yaml`; see
+[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#8-training-planned), "Photo-like
+degradation"). The degradation runs on the training device through
+[Kornia](https://kornia.readthedocs.io/), a project dependency installed by `uv sync`. The
+config also sets `cache_images: true`: every training and validation image is prepared once
+and kept in memory (about 0.5 GB of RAM for `chebi_v2`), so later epochs read no files.
+
+```bash
+uv run python -m aliciadata_vision.training.train --config configs/experiment/resnet18_full_mixed_degrade.yaml
+uv run python -m aliciadata_vision.evaluation.evaluate --experiment configs/experiment/resnet18_full_mixed_degrade.yaml --photos configs/photos/textbook.yaml --baselines configs/experiment/baselines.yaml
+uv run python -m aliciadata_vision.evaluation.majority_vote --experiment configs/experiment/resnet18_full_mixed_degrade.yaml --photos configs/photos/textbook.yaml
+```
+
+The evaluation writes the pre-declared primary comparison to `primary.json`: photo balanced
+accuracy averaged over seeds, degradation on minus off. For that, it also scores the
+checkpoints of `resnet18_full_mixed` (degradation off), which must already exist in
+`output/runs/`.
+
+<!-- TODO: list the remaining experiment configs (learning curves, robustness, interpretability) once they exist. -->
 
 ### Outputs
 

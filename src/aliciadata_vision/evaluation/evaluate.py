@@ -35,7 +35,8 @@ Two kinds of experiment:
   ``output/runs/<name>/seed_<seed>/``, one model per seed, optionally with the baselines
   scored alongside (``--baselines``) so comparisons are paired. Adds ``seed_summary.csv``
   (mean and SD over seeds) and, if the config declares one, ``primary.json`` (the
-  pre-declared primary comparison: the seed-averaged metric vs one baseline). The
+  pre-declared primary comparison: the seed-averaged metric vs one baseline, or vs another
+  CNN experiment's seed-averaged metric, whose checkpoints are then scored too). The
   prediction tables also hold each network's raw ``logit``, and ROC-AUC / PR-AUC are
   computed from the logits (``rank_score`` in ``metrics.csv``), because probabilities that
   saturate to exactly 0 or 1 tie and lose the ranking.
@@ -923,38 +924,48 @@ def primary_comparison_result(
     comparison: PrimaryComparison,
     data: EvaluationData,
     seed_proba: dict[str, FloatArray],
-    baseline_proba: FloatArray,
+    reference_proba: Sequence[FloatArray],
     *,
     experiment: str,
+    reference: str,
     n_bootstrap: int,
     seed: int,
 ) -> dict[str, Any]:
-    """The pre-declared primary comparison: seed-averaged metric vs one baseline.
+    """The pre-declared primary comparison: seed-averaged metric vs a reference.
 
-    A paired bootstrap over the same resamples: each resample computes the mean over seeds
-    of the experiment's balanced accuracy minus the baseline's. One pre-declared test, so
-    no multiple-comparison correction.
+    The reference is one classical baseline (``reference_proba`` has one entry) or another
+    CNN experiment (one entry per seed, averaged like the experiment's). A paired
+    bootstrap over the same resamples: each resample computes the experiment's mean
+    balanced accuracy over seeds minus the reference's. One pre-declared test, so no
+    multiple-comparison correction.
     """
+    if not reference_proba:
+        raise ValueError("the reference has no scores")
     frame = data.photos if comparison.dataset == PHOTOS else data.test
     y = np.asarray(frame["label"], dtype=np.int64)
     groups = list(frame["image_id"] if comparison.dataset == PHOTOS else frame["source_id"])
     samples = bootstrap_samples(groups, n_bootstrap=n_bootstrap, seed=seed)
     preds = [_predict(p) for p in seed_proba.values()]
-    baseline_pred = _predict(baseline_proba)
+    reference_preds = [_predict(p) for p in reference_proba]
 
     def experiment_statistic(rows: IntArray) -> float:
         return float(np.mean([balanced_accuracy(y[rows], p[rows]) for p in preds]))
 
-    def baseline_statistic(rows: IntArray) -> float:
-        return balanced_accuracy(y[rows], baseline_pred[rows])
+    def reference_statistic(rows: IntArray) -> float:
+        return float(np.mean([balanced_accuracy(y[rows], p[rows]) for p in reference_preds]))
 
     every_row = np.arange(len(y), dtype=np.int64)
     per_seed = [balanced_accuracy(y, p) for p in preds]
+    reference_per_seed = [balanced_accuracy(y, p) for p in reference_preds]
+    reference_value = reference_statistic(every_row)
+    is_baseline = comparison.baseline is not None
     difference = paired_bootstrap_difference(
-        samples, experiment_statistic, baseline_statistic, CI_LEVEL
+        samples, experiment_statistic, reference_statistic, CI_LEVEL
     )
     return {
         "experiment": experiment,
+        "reference": reference,
+        "reference_kind": "baseline" if is_baseline else "experiment",
         "baseline": comparison.baseline,
         "dataset": comparison.dataset,
         "metric": comparison.metric,
@@ -962,8 +973,13 @@ def primary_comparison_result(
         "experiment_mean": experiment_statistic(every_row),
         "experiment_sd": float(np.std(per_seed, ddof=1)) if len(preds) > 1 else float("nan"),
         "experiment_per_seed": per_seed,
-        "baseline_value": baseline_statistic(every_row),
-        "difference": experiment_statistic(every_row) - baseline_statistic(every_row),
+        "reference_value": reference_value,
+        "reference_sd": (
+            float(np.std(reference_per_seed, ddof=1)) if len(reference_preds) > 1 else float("nan")
+        ),
+        "reference_per_seed": reference_per_seed,
+        "baseline_value": reference_value if is_baseline else None,
+        "difference": experiment_statistic(every_row) - reference_value,
         "difference_ci_low": difference["ci_low"],
         "difference_ci_high": difference["ci_high"],
         "p_value": difference["p_value"],
@@ -989,13 +1005,30 @@ def run_cnn(
     same files as :func:`run`, plus ``seed_summary.csv`` (mean and SD over seeds) and, if a
     primary comparison is declared, ``primary.json``.
 
+    A primary comparison with a ``reference_experiment`` scores that experiment's
+    checkpoints too (they must exist) on the same images; it is used only for
+    ``primary.json`` and is not added to the other tables.
+
     Raises:
         FileExistsError: If outputs exist and ``overwrite`` is False.
-        ValueError: If the primary comparison needs baselines that were not given, or the
+        ValueError: If the primary comparison needs baselines that were not given, its
+            reference experiment does not fit (other dataset or preprocessing), or the
             checkpoints or baselines do not match the data.
     """
     primary = config.primary_comparison
-    if primary is not None:
+    reference_config: CNNExperimentConfig | None = None
+    if primary is not None and primary.reference_experiment is not None:
+        reference_config = load_cnn_config(resolve_config_path(primary.reference_experiment))
+        if reference_config.name == config.name:
+            raise ValueError(f"{config.name} cannot be its own reference experiment")
+        reference_data = load_data_config(resolve_config_path(reference_config.data_config))
+        own_data = load_data_config(resolve_config_path(config.data_config))
+        if reference_data.name != own_data.name:
+            raise ValueError(
+                f"the reference experiment {reference_config.name} uses dataset "
+                f"{reference_data.name!r}, {config.name} {own_data.name!r}"
+            )
+    if primary is not None and primary.baseline is not None:
         if baselines is None:
             raise ValueError(
                 f"{config.name} declares a primary comparison with {primary.baseline!r}; "
@@ -1041,12 +1074,31 @@ def run_cnn(
     primary_result: dict[str, Any] | None = None
     if primary is not None:
         scores = photo_proba if primary.dataset == PHOTOS else test_proba
+        if reference_config is not None:
+            # The reference's frozen checkpoints, scored on the same images.
+            reference_scores = score_cnn_runs(reference_config, data, output_dir)
+            if reference_scores.preprocess_config != preprocess_config:
+                raise ValueError(
+                    f"{reference_config.name} was evaluated with different preprocessing"
+                )
+            by_dataset = (
+                reference_scores.photo_proba
+                if primary.dataset == PHOTOS
+                else reference_scores.test_proba
+            )
+            reference_name = reference_config.name
+            reference_proba = list(by_dataset.values())
+        else:
+            assert primary.baseline is not None  # validated: exactly one reference
+            reference_name = primary.baseline
+            reference_proba = [scores[primary.baseline]]
         primary_result = primary_comparison_result(
             primary,
             data,
             {name: scores[name] for name in cnn_test},
-            scores[primary.baseline],
+            reference_proba,
             experiment=config.name,
+            reference=reference_name,
             n_bootstrap=n_bootstrap,
             seed=bootstrap_seed + 4000,
         )
@@ -1082,8 +1134,8 @@ def run_cnn(
             config.name,
             primary.metric if primary is not None else "",
             primary_result["experiment_mean"],
-            primary_result["baseline"],
-            primary_result["baseline_value"],
+            primary_result["reference"],
+            primary_result["reference_value"],
             primary_result["difference"],
             primary_result["difference_ci_low"],
             primary_result["difference_ci_high"],

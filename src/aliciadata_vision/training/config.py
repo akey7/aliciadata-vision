@@ -96,7 +96,12 @@ class TrainingConfig(BaseModel):
         grad_clip_norm: Clip the gradient's global L2 norm to this value; None = off.
         mixed_precision: float16 autocast with gradient scaling. Used on CUDA only; on MPS
             and CPU the run stays in float32.
-        num_workers: DataLoader worker processes (0 = load in the main process).
+        num_workers: DataLoader worker processes (0 = load in the main process). With
+            ``cache_images`` they are used only for the one caching pass.
+        cache_images: Prepare every training and validation image once (decode, grayscale,
+            resize, pad) and keep it in memory as uint8, finishing batches on the device
+            (:mod:`aliciadata_vision.training.inputs`). Same results as the standard path,
+            faster when the CPU limits training. Memory: about 50 KB per 224 px image.
         deterministic: Request deterministic torch algorithms (slower; see
             :func:`aliciadata_vision.utils.seed.seed_everything` for the CUDA/MPS caveats).
     """
@@ -116,6 +121,7 @@ class TrainingConfig(BaseModel):
     grad_clip_norm: float | None = Field(default=None, gt=0.0)
     mixed_precision: bool = True
     num_workers: int = Field(default=4, ge=0)
+    cache_images: bool = False
     deterministic: bool = False
 
     @model_validator(mode="after")
@@ -128,20 +134,31 @@ class TrainingConfig(BaseModel):
 class PrimaryComparison(BaseModel):
     """The pre-declared primary comparison of an experiment (CLAUDE.md, section 9).
 
-    The experiment's seed-averaged ``metric`` on ``dataset`` is compared with one classical
-    baseline's, by a paired bootstrap on the same images. Everything else is exploratory.
+    The experiment's seed-averaged ``metric`` on ``dataset`` is compared, by a paired
+    bootstrap on the same images, with **either** one classical baseline's **or** another
+    CNN experiment's seed-averaged metric (e.g. the same network trained without
+    degradation). Everything else is exploratory.
 
     Attributes:
         baseline: Name of a baseline in the baseline experiment config.
+        reference_experiment: Config of the CNN experiment to compare with. It must use
+            the same dataset and the same evaluation preprocessing.
         dataset: ``photos`` (the case study) or ``test`` (synthetic test split).
         metric: The primary metric.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    baseline: str = Field(min_length=1)
+    baseline: str | None = Field(default=None, min_length=1)
+    reference_experiment: Path | None = None
     dataset: Literal["photos", "test"] = "photos"
     metric: Literal["balanced_accuracy"] = "balanced_accuracy"
+
+    @model_validator(mode="after")
+    def _one_reference(self) -> PrimaryComparison:
+        if (self.baseline is None) == (self.reference_experiment is None):
+            raise ValueError("give exactly one of baseline and reference_experiment")
+        return self
 
 
 class CNNExperimentConfig(BaseModel):
@@ -155,6 +172,9 @@ class CNNExperimentConfig(BaseModel):
         network_config: Network config (``configs/model/*.yaml``).
         train_styles: ``aromatic_style`` values used for training **and** validation
             (section 8 depiction-style conditions); None = all images.
+        degradation_config: Training-time degradation (``configs/augment/*.yaml``, stage
+            F1), applied on the device to training batches only; None = none. Needs the
+            preprocessing's ``contrast: none``.
         selection_metric: Validation metric for early stopping and the best checkpoint.
         training: Optimization settings.
         primary_comparison: The pre-declared primary comparison, or None (exploratory).
@@ -168,6 +188,7 @@ class CNNExperimentConfig(BaseModel):
     preprocess_config: Path
     network_config: Path
     train_styles: tuple[str, ...] | None = None
+    degradation_config: Path | None = None
     selection_metric: Literal["balanced_accuracy"] = "balanced_accuracy"
     training: TrainingConfig = Field(default_factory=TrainingConfig)
     primary_comparison: PrimaryComparison | None = None

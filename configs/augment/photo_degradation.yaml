@@ -1,0 +1,88 @@
+# Stage F1: photo-like degradation of the TRAINING images (docs/SYSTEM_ARCHITECTURE.md,
+# section 8, "Photo-like degradation").
+# Schema: aliciadata_vision.training.degradation.DegradationConfig.
+#
+# Applied on the device to preprocessed 224 x 224 grayscale batches (0 = ink, 1 = paper),
+# after resize and padding, in the order below. Validation, test, and photo images are never
+# degraded. Each family can be switched off on its own for ablations.
+#
+# How the settings were chosen: from the physics of printing and photographing a printed
+# page, stated per family below, and NOT from photo-set performance (CLAUDE.md, section 6).
+# No "look but don't score" photo subset exists, since every photo has already been
+# evaluated. Caveat to report: the photo diagnostics (section 9) had already shown a
+# grey-level shift, which made the paper, lighting, and shadow families an obvious choice;
+# their ranges come from the reasoning below, but the decision to include them was made
+# after seeing photo statistics.
+
+name: photo_degradation_v1
+
+# Thin textbook paper lets the reverse page show through, faintly (a few to 20% darkening)
+# and diffusely (light scatters in the paper: a blur of 1-3 px at 224 px). The donor is
+# another image of the batch, mirrored, and never the image itself.
+bleed_through:
+  enabled: true
+  p: 0.2
+  strength: [0.05, 0.2]
+  blur_sigma: [1.0, 3.0]
+
+# Captions, figure numbers, and neighbouring text near a diagram. 7-12 px at 224 px is
+# roughly body-text height when a diagram fills most of the photo.
+distractor_text:
+  enabled: true
+  p: 0.3
+  n_snippets: 256
+  font_px: [7, 12]
+  max_chars: 14
+  edge_band: 0.15
+
+# A hand-held phone is rarely exactly parallel to the page: corners moving by up to 15% of
+# the image size is a tilt of roughly 10-20 degrees.
+perspective:
+  enabled: true
+  p: 0.5
+  distortion: 0.15
+
+# A printed page photographed under room light with auto exposure: paper is not pure white
+# (aged, yellowed paper reflects less; exposure puts it below clipping) and black ink
+# reflects a few percent of the light, raised further by lens flare. Texture: paper fibre
+# and uneven inking, a few percent, at low spatial frequency.
+paper:
+  enabled: true
+  p: 0.8
+  paper_level: [0.7, 1.0]
+  ink_level: [0.0, 0.3]
+  texture_amplitude: [0.0, 0.04]
+  texture_cells: 8
+
+# One-sided light (a window or a desk lamp): up to 30% brightness fall-off across the page.
+lighting:
+  enabled: true
+  p: 0.5
+  gradient: [0.0, 0.3]
+
+# Soft shadows of the hand, phone, or book curvature.
+shadow:
+  enabled: true
+  p: 0.2
+  intensity: [-0.3, 0.0]
+  quantity: [0.0, 0.4]
+  roughness: [0.1, 0.5]
+
+# Defocus and hand shake, after downscaling to 224 px: under about one pixel of sigma.
+blur:
+  enabled: true
+  p: 0.5
+  sigma: [0.2, 1.2]
+  kernel_size: 7
+
+# Phone-sensor noise after the phone's own denoising: up to about 3% of full scale.
+noise:
+  enabled: true
+  p: 0.5
+  std: [0.0, 0.03]
+
+# Phones save JPEGs at quality ~85-95; lower bound 50 covers re-saving and messaging apps.
+jpeg:
+  enabled: true
+  p: 0.5
+  quality: [50, 95]

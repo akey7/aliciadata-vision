@@ -49,7 +49,8 @@ tuning, or augmentation tuning. Models are frozen before they see the photos.
 src/aliciadata_vision/
 ├── data/         # molecule labeling, deduplication, splitting, rendering, photo loader
 ├── models/       # baselines and deep architectures
-├── training/     # training loop, validation, checkpointing
+├── training/     # training loop, validation, checkpointing; photo-like degradation and
+│                 # the uint8 input path with the image cache (stage F1)
 ├── evaluation/   # metrics, robustness, interpretability, review outputs
 └── utils/        # device selection, seeding, paths, config loading, logging
 ```
@@ -775,9 +776,9 @@ CNN experiment config (`CNNExperimentConfig`, e.g. `configs/experiment/small_cnn
   slow.
 - **Determinism:** `training.deterministic: true` requests deterministic algorithms (off
   by default on the GPU for speed, so GPU runs with the same seed can differ slightly).
-- **Not yet in stage D1:** training-time augmentation. The renders already vary in
-  rotation, mirroring, fonts, and line widths (section 6). The degradation augmentations
-  are stage F.
+- **Not in stage D:** training-time augmentation. The renders already vary in rotation,
+  mirroring, fonts, and line widths (section 6). The degradation augmentations are stage F1
+  ("Photo-like degradation" below).
 - **Evaluation:** `aliciadata_vision.evaluation.evaluate` scores each seed's best
   checkpoint once (section 9) and reports mean ± SD over seeds.
 
@@ -874,6 +875,77 @@ The default dataset has one Kekulé and one circle image of every molecule (sect
 - **Comparing conditions:** mixed training sees two images per molecule and the single-style
   conditions see one. Comparisons report both the number of molecules and the number of
   images, and learning curves are indexed by molecules per class.
+
+### Photo-like degradation (stage F1, pre-declared 2026-12-06)
+
+**Question.** Does training on renders degraded the way printing and photography degrade
+a page narrow the synthetic-to-real gap of ResNet-18 full fine-tuning? Without degradation
+that gap was 0.16–0.19 for every pretrained regime, with many false positives and a logit
+shift on the photos (section 9, section 10).
+
+**Conditions.** `resnet18_full_mixed_degrade` (degradation on) vs `resnet18_full_mixed`
+(off, the stage D2 runs). The two configs differ only in `degradation_config` and
+`training.cache_images`, which is a speed-up that does not change the network input; a test
+enforces this. Seeds 0–4, so the majority vote (section 10) also works.
+
+**Pre-declared primary comparison (2026-12-06, before any degraded run):** photo balanced
+accuracy, mean over the 5 seeds, degradation on minus off, with a paired bootstrap over the
+same 396 photos (`primary_comparison.reference_experiment`). Everything else is
+exploratory, including the majority vote, the synthetic test results, and any later
+leave-one-family-out ablation.
+
+**How it works** (`aliciadata_vision.training.degradation`, `aliciadata_vision.training.inputs`):
+
+- **Training batches only.** Degradation is applied on the training device to each batch
+  of training images. It also applies to the BatchNorm recalibration batches, so the
+  running statistics describe the images the network is trained on. Validation batches
+  are never degraded, so on and off select checkpoints in the same way. The test split and
+  the photos are evaluated with the unchanged shared preprocessing (section 6).
+- **Where in the pipeline.** Degradation runs on the preprocessed grayscale 224 × 224 image
+  (0 = ink, 1 = paper), after resize and padding and before the copy to 3 channels and the
+  ImageNet normalization. For the photos, any contrast step comes after their real
+  degradation, so degradation requires `contrast: none` (the default; checked).
+- **Families, in this order** (`configs/augment/photo_degradation.yaml`; each can be
+  switched off for ablations; p = per-image probability):
+
+| Family | What it imitates | Implementation | p |
+|---|---|---|---|
+| `bleed_through` | Reverse page showing through thin paper: mirrored, blurred, faint | Another image of the batch (never the image itself, never chosen by label) | 0.2 |
+| `distractor_text` | Captions and figure numbers near the diagram | Random strings in the renderer's fonts, in the top or bottom 15% | 0.3 |
+| `perspective` | Page not parallel to the camera | Kornia `RandomPerspective`; uncovered border filled with paper | 0.5 |
+| `paper` | Grey paper and grey ink after photography; paper texture | Ink → 0–0.3, paper → 0.7–1.0, smooth multiplicative texture | 0.8 |
+| `lighting` | One-sided room light | Linear fall-off of up to 30% in a random direction | 0.5 |
+| `shadow` | Shadows of hand, phone, or page curvature | Kornia `RandomPlasmaShadow` | 0.2 |
+| `blur` | Defocus and hand shake | Kornia `RandomGaussianBlur`, sigma 0.2–1.2 px | 0.5 |
+| `noise` | Sensor noise | Gaussian, standard deviation 0–0.03 | 0.5 |
+| `jpeg` | The camera's JPEG coding | Kornia `RandomJPEG`, quality 50–95 | 0.5 |
+
+- **Not imitated: halftone screens.** Line art in textbooks is printed in solid ink;
+  halftone screens apply to continuous-tone images.
+- **Bleed-through donors.** A donor of the same class would tie faint rings to the
+  positive class, and an image's own mirrored ghost would repeat its own ring. Both would
+  be shortcuts, so donors follow a random cycle through the batch (a derangement).
+- **Randomness:** torch's default generators (Kornia's too), seeded per run. A seed
+  reproduces a run on CPU; on CUDA, some kernels are not bitwise deterministic.
+
+**How the settings were chosen (and the caveat).** Each range comes from the physics of
+printing and photographing a page, given per family in the config file, not from
+photo-set results. There is no "look but don't score" photo subset, because every photo had
+already been evaluated. **Caveat to report with the results:** the photo diagnostics
+(section 9) had already shown a grey-level shift, which made the paper, lighting, and shadow
+families the obvious ones to include. Their ranges are physical, but the decision to
+include them was made after seeing photo statistics.
+
+**Image cache (`training.cache_images`).** During stage D2 the GPU was underused (spiky
+utilization), most likely because the CPU decoded and resized every image in every epoch
+(inferred from the code, not profiled). With the cache, every
+training and validation image is prepared once (EXIF orientation, grayscale, contrast,
+resize, pad), held in memory as uint8 (about 50 KB per image, about 0.5 GB for `chebi_v2`),
+and finished on the device. Without degradation, the network input equals the standard
+path's to within 1e-6 (unit test), so cached and uncached runs agree up to floating-point
+rounding. DataLoader workers are used only for the caching pass.
+
+**Results:** <!-- TODO(human): insert from output/evaluation/resnet18_full_mixed_degrade/primary.json and the vote, after the runs. -->
 
 ---
 
@@ -1588,9 +1660,15 @@ Experiments are defined by YAML files validated by Pydantic models:
 configs/
 ├── data/         # molecule source, SMARTS query, data version, split strategy, rendering
 ├── model/        # architecture, pretrained weights, frozen/partial/full fine-tuning
-└── experiment/   # combines data + model + optimizer, schedule, augmentation, seeds,
-                  # evaluation suite, primary comparison and metric
+├── preprocess/   # shared preprocessing (section 6)
+├── augment/      # training-time degradation families (stage F1, section 8)
+├── photos/       # the textbook-photo set: class folders, extensions, sources
+└── experiment/   # combines data + model + optimizer, schedule, degradation, seeds,
+                  # image cache, primary comparison and metric
 ```
+
+A primary comparison names either one classical `baseline` or a `reference_experiment` (a
+CNN experiment config whose seed-averaged metric is the reference, e.g. degradation off).
 
 A config fully determines a run. Defaults live in the schemas, not scattered in code.
 
@@ -1621,17 +1699,20 @@ output/
 │   └── models/<baseline>.pkl
 ├── runs/<experiment>/seed_<seed>/   # one CNN run (stage D)
 │   ├── config.resolved.yaml         # experiment, network, preprocessing, data configs
+│   │                                #   (+ degradation config, stage F1)
 │   ├── environment.json             # Python and packages, device, git commit, seed
 │   ├── metrics.csv                  # one row per epoch
 │   ├── val_predictions.csv          # best epoch, per image
-│   ├── summary.json                 # best epoch and score, image counts, data hash
+│   ├── summary.json                 # best epoch and score, image counts, data hash,
+│   │                                #   degradation name and families, cache_images
 │   └── checkpoints/best.pt, last.pt
 └── evaluation/
     ├── photo_evaluations.csv        # append-only log of every photo evaluation
     └── <experiment>/                # test-split and photo evaluation (section 9)
         ├── predictions_test.csv, predictions_photos.csv
         ├── metrics.csv, comparisons.csv, calibration.csv, gap.csv
-        ├── seed_summary.csv, primary.json   # CNN experiments only
+        ├── seed_summary.csv, primary.json   # CNN experiments only; primary.json names
+        │                                    #   its reference (baseline or experiment)
         ├── photo_index.csv
         ├── summary.json
         ├── diagnostics/             # photo diagnostic, CNN experiments (section 9)
