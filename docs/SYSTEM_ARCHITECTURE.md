@@ -1627,7 +1627,83 @@ seed's network and the same architecture with every weight re-initialized at ran
 **Example rule (synthetic).** 48 test positives, a seeded random sample, the same images
 for both experiments, with the ring polygons outlined.
 
-**Results:** <!-- TODO(human): insert from output/attribution/gradcam_full_degradation/ (primary.json, summary.csv, sanity.csv) after the run. -->
+**Results (run 2026-12-06, `output/attribution/gradcam_full_degradation/`).** 840 test
+positives (420 molecules, each in both styles), 5 seeds per experiment, every image with a
+benzene region.
+
+*Primary comparison (pre-declared).*
+
+| | Off (`resnet18_full_mixed`) | On (`resnet18_full_mixed_degrade`) |
+|---|---|---|
+| `ring_mass`, seed-mean maps | 0.133 | 0.145 |
+| `ring_mass` per seed, mean ± SD | 0.134 ± 0.002 | 0.145 ± 0.007 |
+
+- **Difference (on − off):** +0.011, 95% CI 0.010 to 0.012 (paired bootstrap over
+  molecules, 2,000 resamples, p < 0.0005).
+- **Seed spread:** the lowest seed with degradation (0.137) is above the highest seed
+  without (0.136).
+- **Caveat on the interval:** the bootstrap resamples molecules only, so it leaves out
+  seed-to-seed variation. The seed spread is the better guide to how stable the effect is.
+- **Size of the effect:** real but modest, about 8% relative. Both models put about 3 times
+  their area's share of the map on the ring (`ring_area` 0.046).
+
+*Exploratory scores (seed-mean maps, all 840 test positives).*
+
+| Score | Off | On |
+|---|---|---|
+| `pointing_hit` | 0.626 | 0.667 |
+| `enrichment` | 3.12 | 3.43 |
+| `iou` | 0.386 | 0.424 |
+| `edge_mass` (band area ≈ 0.51) | 0.295 | 0.271 |
+
+- **By depiction style:** the gain is the same for both styles (`ring_mass` +0.012 circle,
+  +0.011 Kekulé). Pointing is lower for Kekulé than for circle in both experiments
+  (off 0.60 vs 0.65; on 0.64 vs 0.70).
+- **Missed test positives without degradation (22–31 per seed):**
+  - the maps sit on the border: `edge_mass` 0.46–0.60, against 0.28–0.29 for correct images;
+  - `ring_mass` is 0.07–0.10.
+- **Missed test positives with degradation:** more mixed. Empty maps (no positive evidence
+  for "benzene" anywhere) occur almost only here: 19 image-seed pairs with degradation,
+  3 without.
+- **Synthetic contact sheets:** the seed-mean maps of the two experiments look almost the
+  same at this 7 × 7 resolution.
+
+*Sanity check (seed 0, 200 test positives).*
+- **Correlation:** the trained maps are essentially uncorrelated with the randomized
+  network's. Spearman mean 0.014 without degradation and 0.013 with it; median 0.02 for both.
+- **Empty random maps:** 85 of the randomized network's 200 maps are empty, so the
+  correlation is undefined for them (85 and 86 images).
+- **Ring mass:** randomized 0.034, against 0.127 (off) and 0.147 (on). The randomized
+  network is below even `ring_area`.
+- **Verdict:** the maps depend on the learned weights.
+
+*Photos (qualitative).* This is Claude's reading of the contact sheets, not error
+categories recorded by the human.
+- **Correct positives:**
+  - With degradation: compact maps centred on the ring, in nearly every sampled photo.
+  - Without degradation: also on the ring for most confident photos. Lower-probability
+    photos have diffuse maps, often on a substituent label or the top edge.
+- **False positives with degradation (35):** the peak is usually on one of two things:
+  - an atom-label group beside a ring (`CH3`, `OCH3`, `CH2OH`, `CHCl3`, `CH(CH3)2`);
+  - a six-membered ring drawn with one or two C=C bonds (cyclohexenes, cyclohexadienes).
+
+  A few peaks sit on caption text.
+- **False positives without degradation (74):** the maps are broader, and often spread
+  over text bands or the top of the photo.
+- **False negatives with degradation (8):**
+  - Mostly close-up crops where the ring fills the frame. That is larger than any ring in
+    the synthetic images, so scale is a likely cause.
+  - Four of them (0088, 9786, 9831, 9843) are also missed without degradation.
+
+**Limitations.**
+- **Resolution:** a 7 × 7 grid at 224 px, about one ring per cell. The scores measure which
+  region drove the decision, not which bonds.
+- **Single method:** Grad-CAM only; no second attribution method to cross-check against.
+- **No photo scores:** there are no photo ring masks, so the photo findings are qualitative.
+- **Summary maps:** the photo maps are seed means.
+- **Shortcut on photos:** the false-positive peaks on substituent labels suggest that
+  "ring-adjacent atom label" is a partial shortcut. That is a hypothesis from the sheets,
+  not a measured result.
 
 ---
 
