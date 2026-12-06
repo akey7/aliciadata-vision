@@ -562,15 +562,31 @@ accuracy averaged over seeds, degradation on minus off. For that, it also scores
 checkpoints of `resnet18_full_mixed` (degradation off), which must already exist in
 `output/runs/`.
 
-<!-- TODO: list the remaining experiment configs (learning curves, robustness, interpretability) once they exist. -->
+### Grad-CAM interpretability (stage F3)
+
+Explain ResNet-18 full fine-tuning with degradation off and on, all seeds (see
+[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#9-evaluation-planned), "Interpretability").
+Both experiments must already be trained, evaluated, and majority-voted:
+
+```bash
+uv run python -m aliciadata_vision.evaluation.attribution --config configs/attribution/gradcam_full_degradation.yaml --photos configs/photos/textbook.yaml
+```
+
+This writes `output/attribution/gradcam_full_degradation/`:
+- ring-localization scores on the synthetic test positives;
+- the pre-declared primary comparison (`primary.json`);
+- the randomization sanity check;
+- contact sheets with Grad-CAM overlays, for test positives and for photos per vote outcome.
+
+<!-- TODO: list the remaining experiment configs (learning curves, robustness) once they exist. -->
 
 ### Outputs
 
 Each run directory will contain the resolved config, an environment summary (Python, torch,
 torchvision, device), the git commit, the seed, metrics, checkpoints, and figures. Photo-set
 evaluation also writes a per-image predictions table, scored against the photo class
-folders; the majority vote adds contact sheets of the errors (attribution overlays will be
-added in stage F). See
+folders; the majority vote adds contact sheets of the errors, and stage F3 draws them again
+with Grad-CAM overlays. See
 [SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#12-run-directory-layout) for the layout.
 
 ---
