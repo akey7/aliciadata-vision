@@ -945,7 +945,69 @@ and finished on the device. Without degradation, the network input equals the st
 path's to within 1e-6 (unit test), so cached and uncached runs agree up to floating-point
 rounding. DataLoader workers are used only for the caching pass.
 
-**Results:** <!-- TODO(human): insert from output/evaluation/resnet18_full_mixed_degrade/primary.json and the vote, after the runs. -->
+**Results (2026-12-06, from the human's runs).** Sources:
+`output/evaluation/resnet18_full_mixed_degrade/` (`primary.json`, `seed_summary.csv`,
+`gap.csv`, `vote/`) and, for degradation off, `output/evaluation/resnet18_full_mixed/`.
+
+**Primary comparison (pre-declared).** Photo balanced accuracy, mean over seeds 0–4:
+
+| | Degradation off | Degradation on |
+|---|---|---|
+| Mean ± SD over seeds | 0.720 ± 0.134 | 0.873 ± 0.011 |
+| Per seed (0–4) | 0.770, 0.616, 0.558, 0.894, 0.760 | 0.881, 0.869, 0.886, 0.861, 0.866 |
+
+Difference (on − off) **+0.153, 95% CI 0.130 to 0.176**, paired bootstrap over the 396
+photos: none of 2,000 resamples was at or below zero (p < 0.0005). The reference values are
+the stage D2 checkpoints, re-scored by this evaluation, and they match the D2 results
+(section 9).
+
+**Exploratory results:**
+
+| | Off | On |
+|---|---|---|
+| Synthetic test BA, seed mean ± SD | 0.965 ± 0.004 | 0.971 ± 0.002 |
+| Photo ROC-AUC, seed mean ± SD | 0.857 ± 0.070 | 0.963 ± 0.014 |
+| Synthetic-to-real gap, seed mean | 0.245 | 0.098 (per seed 0.083–0.109) |
+| Vote: photo BA (95% CI) | 0.801 (0.766–0.834) | 0.891 (0.863–0.921) |
+| Vote: photo ROC-AUC (95% CI) | 0.918 (0.892–0.942) | 0.973 (0.955–0.989) |
+| Vote: false positives / false negatives | 74 / 5 | 35 / 8 |
+| Vote: gap (95% CI) | 0.171 (0.135–0.206) | 0.087 (0.058–0.118) |
+| Vote: unanimous photos / of which wrong | 149 / 9 | 301 / 11 |
+
+What the results show:
+
+- **Degradation raised photo balanced accuracy for every seed.** Without it, seeds ranged
+  from 0.558 to 0.894; with it, from 0.861 to 0.886. The seed-to-seed spread fell about
+  twelvefold (SD 0.134 → 0.011). Which seed was used no longer decides the photo result.
+- **Synthetic test performance did not drop** (0.965 → 0.971). So the gap narrowed because
+  the photo results improved, not because the test results fell.
+- **Ranking improved as well as decisions** (seed-mean ROC-AUC 0.857 → 0.963). The model is
+  better at telling the classes apart, not just shifted across the threshold.
+- **False positives halved** in the vote (74 → 35), while false negatives rose slightly
+  (5 → 8). The remaining errors still lean toward calling non-benzene photos "benzene
+  ring"; the contact sheets in `vote/contact_sheets/` show them.
+- **The seeds agree far more:** 301 of 396 photos got a unanimous vote, up from 149.
+- **Vote vs single seeds** (exploratory, Holm-adjusted): the vote's photo BA is 0.005–0.030
+  above each seed. Only the difference with seed 3 has an uncorrected 95% CI excluding
+  zero, and none is significant after Holm adjustment. As in stage E, an ensemble against
+  a single model is not a like-for-like comparison.
+
+Limitations of this result:
+
+- **The families were not ablated.** All nine were switched on together, so this does not
+  show which ones help. Leave-one-family-out runs would be separate, exploratory
+  experiments, each costing 5 more seeds.
+- **The choice of the grey-level families was not blind** (the caveat above): the photo
+  diagnostics had already shown a grey-level shift.
+- **One photo set.** All 396 photos come from two companion volumes of one textbook
+  (McMurry's *Organic Chemistry*, 6th edition, and its study guide, both 2003). The improvement may not carry over to other books, print
+  processes, or cameras. With no per-photo source information, this cannot be checked
+  within the set.
+- **One network and regime.** Only ResNet-18 full fine-tuning was trained with
+  degradation. Whether it helps the frozen, partial, or from-scratch regimes is untested.
+- **Selection of the base regime used the photos.** Full fine-tuning was chosen as the base
+  for F1 after its photo results were known (section 10). The primary comparison is still
+  paired and pre-declared, but the regime choice was not blind.
 
 ---
 
