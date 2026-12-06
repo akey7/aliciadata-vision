@@ -1,0 +1,33 @@
+# Stage D2, ResNet-18 regime (d): the same architecture from random initialization,
+# depiction-style condition "mixed" (docs/SYSTEM_ARCHITECTURE.md, sections 7-8).
+# Exploratory. The four ResNet-18 regimes share every setting except the network and the
+# learning rate. The test split and the photos are never read during training.
+# Schema: aliciadata_vision.training.config.CNNExperimentConfig.
+
+name: resnet18_scratch_mixed
+seeds: [0, 1, 2, 3, 4]
+data_config: configs/data/default.yaml
+# Same input as the pretrained regimes, so only the initialization differs.
+preprocess_config: configs/preprocess/default.yaml
+network_config: configs/model/resnet18_scratch.yaml
+train_styles: [kekule, circle]
+selection_metric: balanced_accuracy
+
+training:
+  device: auto
+  batch_size: 64
+  max_epochs: 60
+  min_epochs: 20
+  early_stopping_patience: 10
+  bn_recalibration_images: 2000
+  min_delta: 0.0
+  # From scratch: the small CNN's rate.
+  learning_rate: 0.001
+  weight_decay: 0.0001
+  scheduler: cosine
+  grad_clip_norm: null
+  mixed_precision: true
+  num_workers: 4
+  deterministic: false
+
+primary_comparison: null

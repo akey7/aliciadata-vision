@@ -476,6 +476,46 @@ This writes the same files as the baseline evaluation, under
 The Kekulé-only and circle-only ablations are evaluated the same way with their own
 configs. All three conditions are reported, whatever the results.
 
+For networks, the prediction tables also hold each image's raw `logit`, and ROC-AUC /
+PR-AUC are computed from it. An evaluation written before this change has no `logit`
+column: re-run it with `--overwrite`.
+
+Optionally, compare simple image statistics (grey level, dark-pixel fraction) of the
+preprocessed test images and photos with each image's seed-averaged logit. This is a
+descriptive diagnostic that reads an existing evaluation and changes no model:
+
+```bash
+uv run python -m aliciadata_vision.evaluation.photo_diagnostics --experiment configs/experiment/small_cnn_mixed.yaml --photos configs/photos/textbook.yaml
+```
+
+It writes `output/evaluation/<experiment name>/diagnostics/` (see
+[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#9-evaluation-planned), "Logits and the
+photo diagnostic"). Add `--overwrite` to replace earlier diagnostics.
+
+### ResNet-18 transfer learning (stage D2)
+
+Four regimes of ImageNet-pretrained ResNet-18: frozen backbone + linear head, partial
+fine-tuning, full fine-tuning, and random initialization (see
+[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#7-models-planned), "Transfer learning").
+The first pretrained run downloads torchvision's ImageNet weights (about 45 MB) into
+torchvision's cache (`TORCH_HOME`, by default `~/.cache/torch`); later runs and evaluation
+reuse it. Train each regime (5 seeds each):
+
+```bash
+uv run python -m aliciadata_vision.training.train --config configs/experiment/resnet18_frozen_mixed.yaml
+uv run python -m aliciadata_vision.training.train --config configs/experiment/resnet18_partial_mixed.yaml
+uv run python -m aliciadata_vision.training.train --config configs/experiment/resnet18_full_mixed.yaml
+uv run python -m aliciadata_vision.training.train --config configs/experiment/resnet18_scratch_mixed.yaml
+```
+
+Then evaluate each one with the baselines alongside, for example:
+
+```bash
+uv run python -m aliciadata_vision.evaluation.evaluate --experiment configs/experiment/resnet18_full_mixed.yaml --photos configs/photos/textbook.yaml --baselines configs/experiment/baselines.yaml
+```
+
+All four regimes are reported, whatever the results.
+
 <!-- TODO: list the remaining experiment configs (transfer learning, learning curves, robustness, interpretability) once they exist. -->
 
 ### Outputs

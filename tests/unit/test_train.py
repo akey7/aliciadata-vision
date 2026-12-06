@@ -12,15 +12,18 @@ from PIL import Image
 from pydantic import ValidationError
 from torch.utils.data import DataLoader, TensorDataset
 
-from aliciadata_vision.models.networks import SmallCNNConfig, build_network
+from aliciadata_vision.models.networks import ResNetConfig, SmallCNNConfig, build_network
 from aliciadata_vision.training import train as train_module
 from aliciadata_vision.training.config import CNNExperimentConfig, load_cnn_config
 from aliciadata_vision.training.train import (
     filter_styles,
     load_checkpoint,
+    predict,
+    predict_logits,
     recalibrate_batch_norm,
     run,
     seed_dir,
+    sigmoid,
 )
 from aliciadata_vision.utils.paths import find_project_root
 
@@ -201,6 +204,120 @@ def test_recalibrate_batch_norm_replaces_stale_statistics() -> None:
     torch.testing.assert_close(eval_out, train_out, rtol=1e-3, atol=1e-4)
 
 
+def test_sigmoid_is_stable_and_exact_at_zero() -> None:
+    z = np.asarray([-800.0, -30.0, 0.0, 30.0, 800.0])
+    p = sigmoid(z)
+    assert np.all(np.isfinite(p))
+    assert p[2] == 0.5  # the decision threshold sits exactly at logit 0
+    assert 0.0 <= p[0] < 1e-12 and p[4] == 1.0
+    np.testing.assert_allclose(p[1], 1 / (1 + np.exp(30.0)), rtol=1e-9)
+
+
+def test_predict_matches_predict_logits() -> None:
+    torch.manual_seed(0)
+    model = build_network(SmallCNNConfig(widths=(4, 8), dropout=0.0))
+    images, labels = torch.rand(6, 1, 16, 16), torch.tensor([0, 1, 0, 1, 1, 0])
+    loader = DataLoader(TensorDataset(images, labels), batch_size=4)
+    device = torch.device("cpu")
+    y, z = predict_logits(model, loader, device)
+    y2, proba, loss = predict(model, loader, device)
+    assert z.shape == (6,) and z.dtype == np.float64
+    assert y.tolist() == y2.tolist() == labels.tolist()
+    np.testing.assert_allclose(proba, sigmoid(z))
+    expected = torch.nn.functional.binary_cross_entropy_with_logits(
+        torch.from_numpy(z), labels.double()
+    )
+    assert loss == pytest.approx(float(expected), rel=1e-9)
+
+
+def test_recalibrate_batch_norm_skips_frozen_layers() -> None:
+    # Partial fine-tuning: layer4's statistics are recomputed, the frozen layers keep theirs.
+    model = build_network(ResNetConfig(trainable="layer4"), load_pretrained=False)
+    frozen_bn = model.backbone.layer1[0].bn1  # type: ignore[union-attr,index]
+    trained_bn = model.backbone.layer4[0].bn1  # type: ignore[union-attr,index]
+    frozen_bn.running_mean.fill_(7.0)
+    trained_bn.running_mean.fill_(7.0)
+    loader = DataLoader(TensorDataset(torch.rand(8, 3, 32, 32), torch.zeros(8)), batch_size=4)
+    model.eval()
+    assert recalibrate_batch_norm(model, loader, torch.device("cpu")) == 8
+    assert torch.all(frozen_bn.running_mean == 7.0)
+    assert not torch.all(trained_bn.running_mean == 7.0)
+    assert not model.training
+    # Nothing trained has BatchNorm in the frozen regime: the model is left untouched.
+    head_only = build_network(ResNetConfig(trainable="head"), load_pretrained=False)
+    before = {k: v.clone() for k, v in head_only.state_dict().items()}
+    assert recalibrate_batch_norm(head_only, loader, torch.device("cpu")) == 0
+    for key, value in head_only.state_dict().items():
+        torch.testing.assert_close(value, before[key])
+
+
+def _resnet_config(tmp_path: Path, trainable: str) -> CNNExperimentConfig:
+    """A tiny ResNet-18 run from scratch or with a frozen (random) backbone."""
+    preprocess = tmp_path / "preprocess_rgb.yaml"
+    preprocess.write_text("image_size: 32\nchannels: 3\nnormalize: imagenet\n", encoding="utf-8")
+    network = tmp_path / "resnet.yaml"
+    pretrained = "false" if trainable == "all" else "true"
+    network.write_text(
+        f"kind: resnet\npretrained: {pretrained}\ntrainable: {trainable}\n", encoding="utf-8"
+    )
+    return _config(
+        tmp_path,
+        name="unit_resnet",
+        seeds=[0],
+        preprocess_config=str(preprocess),
+        network_config=str(network),
+    )
+
+
+def test_resnet_scratch_trains_end_to_end(tmp_path: Path) -> None:
+    data_dir, out = tmp_path / "data", tmp_path / "output"
+    _dataset(data_dir)
+    summary = run(_resnet_config(tmp_path, "all"), data_dir=data_dir, output_dir=out)[0]
+    assert summary["parameters"] == summary["parameters_total"]
+    checkpoint = load_checkpoint(seed_dir(out, "unit_resnet", 0) / "checkpoints" / "best.pt")
+    assert checkpoint["network_config"]["kind"] == "resnet"
+    assert not any(key.startswith("backbone.fc") for key in checkpoint["model_state"])
+
+
+def test_resnet_frozen_backbone_is_not_updated(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Pretrained weights are not downloaded in tests: build with random weights instead, and
+    # keep a copy of the initial weights.
+    original = train_module.build_network
+    initial: list[dict[str, torch.Tensor]] = []
+
+    def build(config: ResNetConfig) -> torch.nn.Module:
+        model = original(config, load_pretrained=False)
+        initial.append({k: v.clone() for k, v in model.state_dict().items()})
+        return model
+
+    monkeypatch.setattr(train_module, "build_network", build)
+    data_dir, out = tmp_path / "data", tmp_path / "output"
+    _dataset(data_dir)
+    summary = run(_resnet_config(tmp_path, "head"), data_dir=data_dir, output_dir=out)[0]
+    assert summary["parameters"] == 512 + 1
+    state = load_checkpoint(seed_dir(out, "unit_resnet", 0) / "checkpoints" / "last.pt")
+    changed = [
+        key
+        for key, value in initial[0].items()
+        if not torch.equal(state["model_state"][key], value)
+    ]
+    # Frozen weights and BatchNorm statistics are unchanged; the head was trained.
+    assert changed and all(key.startswith("head.") for key in changed)
+
+
+def test_resnet_needs_imagenet_input(tmp_path: Path) -> None:
+    data_dir = tmp_path / "data"
+    _dataset(data_dir)
+    config = _resnet_config(tmp_path, "all")
+    (tmp_path / "preprocess_rgb.yaml").write_text(
+        "image_size: 32\nchannels: 3\nnormalize: none\n", encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match="ImageNet-normalized"):
+        run(config, data_dir=data_dir, output_dir=tmp_path / "output")
+
+
 def test_recalibrate_batch_norm_ignores_group_norm() -> None:
     model = build_network(SmallCNNConfig(widths=(4, 8), norm="group", norm_groups=4))
     before = {k: v.clone() for k, v in model.state_dict().items()}
@@ -288,3 +405,22 @@ def test_repository_cnn_configs() -> None:
         "kekule": ("kekule",),
         "circle": ("circle",),
     }
+
+
+def test_repository_resnet_configs() -> None:
+    root = find_project_root() / "configs" / "experiment"
+    rates = {}
+    for regime in ("frozen", "partial", "full", "scratch"):
+        config = load_cnn_config(root / f"resnet18_{regime}_mixed.yaml")
+        assert config.seeds == (0, 1, 2, 3, 4)
+        assert config.train_styles == ("kekule", "circle")
+        assert config.primary_comparison is None  # exploratory
+        assert config.preprocess_config.as_posix() == "configs/preprocess/default.yaml"
+        assert config.network_config.as_posix() == f"configs/model/resnet18_{regime}.yaml"
+        # Everything but the network and the learning rate is shared by the four regimes.
+        rates[regime] = config.training.learning_rate
+        shared = config.training.model_dump(exclude={"learning_rate"})
+        if regime == "frozen":
+            reference = shared
+        assert shared == reference
+    assert rates == {"frozen": 1e-3, "partial": 1e-4, "full": 1e-4, "scratch": 1e-3}

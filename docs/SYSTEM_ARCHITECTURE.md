@@ -672,6 +672,74 @@ belong to training-time degradation, not to rendering.
   ResNet-18/50, EfficientNet, ConvNeXt-Tiny), each under four regimes: frozen feature
   extractor + linear head, partial fine-tuning, full fine-tuning, and random initialization.
 
+  **Implementation, ResNet-18 first (stage D2, 2026-12-05).** `ResNetClassifier` in
+  `aliciadata_vision.models.networks` (config kind `resnet`). torchvision's ResNet-18
+  with its 1000-class layer removed. After global average pooling (512 features) come
+  dropout 0.2 and a linear head with one logit, as in the small CNN. The four regimes are
+  two config settings:
+
+  | Regime | Model config | `pretrained` | `trainable` | Learning rate |
+  |---|---|---|---|---|
+  | (a) frozen + linear head | `resnet18_frozen.yaml` | true | `head` | 1e-3 |
+  | (b) partial fine-tuning | `resnet18_partial.yaml` | true | `layer4` (+ head) | 1e-4 |
+  | (c) full fine-tuning | `resnet18_full.yaml` | true | `all` | 1e-4 |
+  | (d) random initialization | `resnet18_scratch.yaml` | false | `all` | 1e-3 |
+
+  - **Weights:** torchvision's `IMAGENET1K_V1`, downloaded once by torchvision into its
+    own cache (`TORCH_HOME`), never into `data/` or `output/`. Evaluation rebuilds the
+    network without the download, since the checkpoint holds every weight.
+  - **Input, identical for all four regimes:** the shared default preprocessing
+    (`configs/preprocess/default.yaml`): 224 px, the gray image copied to three channels,
+    ImageNet mean/SD normalization. So (d) differs from (c) only in initialization. The
+    training code refuses a ResNet config without ImageNet normalization.
+  - **Frozen layers** keep their ImageNet weights *and* BatchNorm running statistics. Their
+    BatchNorm layers stay in evaluation mode while the rest trains. The BatchNorm
+    recalibration before each validation pass (section 8) recomputes only the trained
+    layers' statistics: layer4 in (b), every layer in (c) and (d), none in (a). Frozen
+    parameters are left out of the optimizer, so weight decay cannot move them.
+  - **Decided before any ResNet-18 was trained (2026-12-05):** partial fine-tuning trains
+    `layer4` only, and the learning rates and shared settings below are kept as written.
+  - **Learning rates (a design choice, not tuned):** the trained-from-scratch parts use the
+    small CNN's 1e-3 (the head in (a), the whole network in (d)). Fine-tuning pretrained
+    weights uses 1e-4, so the ImageNet features are adapted rather than overwritten
+    early. Every other setting is the small CNN's: AdamW, weight decay 1e-4, batch 64,
+    cosine schedule, 20–60 epochs, patience 10, 5 seeds. The learning rate therefore
+    differs between regimes along with what is trained. That is the usual practice, but it
+    means a regime difference cannot be credited to freezing alone.
+  - **Status:** exploratory. The pre-declared primary comparison remains the small CNN's
+    (section 8). All four regimes are trained on the "mixed" depiction-style condition,
+    evaluated on the test split and the photos with the baselines alongside, and all are
+    reported.
+
+  **Training (2026-12-05): validation scores.** From the human's runs
+  (`output/runs/resnet18_*_mixed/`). All 20 runs (4 regimes × 5 seeds) trained without
+  the collapse seen in small-CNN run 1, and every run stopped early on a validation
+  plateau. 7,840 training and 1,680 validation images. Mean ± SD over 5 seeds:
+
+  | Regime | Trainable parameters | Val balanced accuracy | Best epoch | Minutes per seed |
+  |---|---|---|---|---|
+  | (a) frozen + linear head | 513 | 0.713 ± 0.002 | 14–35 | 2.3–3.8 |
+  | (b) partial (layer4) | 8.4 M | 0.884 ± 0.003 | 8–32 | 2.7–4.7 |
+  | (c) full fine-tuning | 11.2 M | 0.968 ± 0.003 | 17–42 | 3.8–6.5 |
+  | (d) random initialization | 11.2 M | 0.965 ± 0.003 | 31–39 | 5.4–6.3 |
+  | *small CNN, run 3 (reference)* | | *0.951 ± 0.007* | | |
+
+  These are selection scores, slightly optimistic. What the curves show:
+  - **(a) underfits.** Training and validation loss stay near 0.58 and 0.56. A linear head
+    on globally pooled ImageNet features separates the classes only weakly.
+  - **(b) overfits.** Training loss reaches about 0 by epoch 10–15 while validation loss
+    rises (0.33 → 0.47) and accuracy stays flat. With layers 1–3 frozen, layer4 memorizes
+    the training images. That (b) scores below (d) suggests ImageNet's mid-level features
+    suit line drawings poorly, but the learning rate also differs (see above).
+  - **(c) and (d) end at about the same score.** (c) reaches 0.94–0.95 by epoch 3–5, (d)
+    after about 15 epochs. The final difference (0.003) is about one SD, so on synthetic
+    validation data pretraining mainly speeds up convergence.
+  - In (b), (c), and (d), training loss reaches 0.000 and validation loss creeps up late:
+    the networks become very confident, the pattern that preceded the small CNN's
+    saturated photo outputs.
+
+  Test-split and photo results are in section 9 ("ResNet-18 evaluation results").
+
 ---
 
 ## 8. Training (planned)
@@ -762,6 +830,19 @@ human's runs.
 scored on the test split or the photos, and neither the run-1 nor the run-2 checkpoints
 were evaluated. All 5 seeds are retrained with the current config, and only those runs
 are evaluated.
+
+**Run 3: BatchNorm with recalibration (2026-12-05), the evaluated run.** Best validation
+balanced accuracies over seeds 0–4 were 0.945, 0.957, 0.943, 0.959, and 0.948 (mean
+0.951 ± 0.007 SD; best epochs 23, 35, 21, 36, 26; runs of 31–46 epochs). The numbers come
+from the human's run. Every seed trained smoothly:
+
+- no epoch fell below 0.6 validation balanced accuracy, and none dropped more than 0.05
+  from the previous epoch;
+- validation loss never exceeded 0.65 (in run 1 it reached 75);
+- every seed was at 0.63–0.68 after epoch 1, so there was no starting plateau.
+
+Validation curves level off near their best, so picking the best epoch adds only about
+0.005 of optimism. Results are in section 9 ("Small CNN evaluation results").
 
 **Learning curves** train on nested subsets of the training molecules (50, 100, 250, 500,
 1,000, and all, about 1,960 per class in data version 2) with the same validation and test
@@ -1035,6 +1116,281 @@ What the results show:
     included it and are kept as recorded. Its photo evaluation stays in
     `output/evaluation/photo_evaluations.csv`, as every photo evaluation does.
 
+### Small CNN evaluation results (`small_cnn_mixed`, run 3, 2026-12-05)
+
+The five run-3 checkpoints (section 8) were scored once on the synthetic test split and
+the photos, alongside the classical baselines. The numbers come from the human's run
+(`output/evaluation/small_cnn_mixed/`). Mean ± SD over the 5 seeds:
+
+| Dataset and slice | Balanced accuracy | ROC-AUC | ECE |
+|---|---|---|---|
+| test, all | 0.938 ± 0.005 | 0.983 ± 0.003 | 0.025 |
+| test, circle images | 0.947 ± 0.006 | 0.985 ± 0.001 | 0.025 |
+| test, Kekulé images | 0.929 ± 0.005 | 0.980 ± 0.004 | 0.032 |
+| test, negatives with an aromatic ring (recall) | 0.922 ± 0.008 | — | 0.039 |
+| test, negatives without an aromatic ring (recall) | 0.979 ± 0.010 | — | 0.020 |
+| test, positives with ring heteroatoms (recall) | 0.932 ± 0.010 | — | 0.038 |
+| test, positives without ring heteroatoms (recall) | 0.949 ± 0.020 | — | 0.029 |
+| **photos** | **0.499 ± 0.001** | 0.496 ± 0.039 (from logits) | 0.500 |
+
+The photo ROC-AUC comes from the re-run that ranks by raw logits ("Logits and the photo
+diagnostic" below). The first run, ranking by saturated probabilities, gave 0.498 ± 0.003.
+The test-split values were checked against the re-run's `metrics.csv` (logit-ranked) and
+are unchanged at the precision shown: the test probabilities were not saturated.
+
+For comparison, gradient boosting on HOG scored 0.588 on the test split and 0.556 on the
+photos (section 9, "Baseline evaluation results").
+
+**Primary comparison (pre-declared in section 8).** Small CNN, mixed condition,
+seed-averaged photo balanced accuracy 0.499, against gradient boosting on HOG at 0.556.
+The difference is −0.056 (95% CI −0.100 to −0.011), paired bootstrap p = 0.016. **The
+pre-declared primary result is that the small CNN did worse than the best classical
+baseline on the photos.** It stands as the primary result. Later changes (for example
+the stage F augmentations) are new, separately reported conditions, and every photo
+evaluation is in `output/evaluation/photo_evaluations.csv`.
+
+What the results show:
+
+- **The CNN learned the task on synthetic data.** Test balanced accuracy is 0.93–0.95 per
+  seed, against 0.59 for the best classical baseline, with good calibration (ECE 0.025).
+  Test scores are about 0.01 below validation, as expected from picking the best epoch.
+- **Circle images are slightly easier than Kekulé images** (0.947 vs 0.929). The textbook
+  photos use alternating double bonds.
+- **Errors fall on the hard cases:** negatives with an aromatic ring (such as pyridine) have
+  the lowest recall (0.92); negatives without one are almost always right (0.98).
+- **On the photos, every seed collapses to one class, at full confidence.**
+  - Every seed predicts "benzene ring" for 196–198 of the 198 non-benzene photos.
+  - In seeds 0, 2, 3, and 4, every photo gets a probability above 0.999, and most get
+    exactly 1.0 (the logit is so large that the probability rounds to 1). Only seed 1
+    gives any photo a probability below 0.5.
+  - On the test split the same models spread their probabilities normally.
+  - The synthetic-to-real gap is 0.43–0.45 per seed.
+- **The CNN does not rank the photos either.** The first run's photo ROC-AUC of 0.50 could
+  have been a tie artifact, because probabilities that round to exactly 1.0 lose their
+  ranking. Ranked by raw logits, it is still 0.496 ± 0.039 (per seed 0.439–0.544; every
+  seed's 95% CI contains or lies below 0.5). Gradient boosting on HOG reaches 0.560
+  (0.502–0.617). The CNN's failure on the photos is real, not a measurement artifact.
+- **First hypothesis (ink density), not supported.** The renders are black lines on pure
+  white; the photos have grey paper, shadows, texture, and angled lighting. The first
+  hypothesis was that, with global average pooling, features that respond to dark area
+  fire across a whole photo and push the logit toward "benzene ring" through an
+  ink-density cue. The photo diagnostic found the opposite direction: darker photos get
+  *lower* logits (section 9, "Photo diagnostic results").
+
+### Logits and the photo diagnostic (implemented, 2026-12-05)
+
+Both changes re-score the **same frozen checkpoints**. Neither adds a model variant,
+changes the threshold, or tunes anything on the photos.
+
+**Raw logits in the evaluation.**
+- For networks, the prediction tables now have a `logit` column (the network's raw
+  output). Probabilities are `sigmoid(logit)`, computed in float64. Baselines have no
+  logit, so the column is empty for them.
+- ROC-AUC, PR-AUC, and the ROC-AUC CI use the logits when a model has them. The ranking is
+  the same as with probabilities, except that logits keep apart images whose probabilities
+  round to exactly 0 or 1. `metrics.csv` records which score was used (`rank_score`:
+  `logit` or `probability`).
+- Balanced accuracy and every thresholded metric still come from the probabilities at 0.5
+  (logit ≥ 0).
+- The human re-ran the `small_cnn_mixed` evaluation with `--overwrite` (2026-12-05). It
+  reproduced the per-seed photo balanced accuracies (0.5, 0.497, 0.5, 0.5, 0.5) and the
+  primary comparison exactly (−0.056, 95% CI −0.100 to −0.011, p = 0.016). Only the rank
+  metrics changed. The re-run is in `photo_evaluations.csv` as a second evaluation of the
+  same models.
+
+**Photo diagnostic** (`aliciadata_vision.evaluation.photo_diagnostics`). It tests the
+hypothesis above descriptively. For every test-split image and every photo, it measures a
+few global statistics on the preprocessed image the network sees, scaled to [0, 1]:
+- mean and SD of grey level;
+- fraction of dark pixels (below 0.5);
+- the same mean and dark fraction inside the resized image only (padding excluded), and
+  the padding fraction.
+
+It sets these beside the image's seed-averaged logit and writes, under
+`output/evaluation/<experiment>/diagnostics/`:
+- `image_stats.csv`: one row per image;
+- `group_summary.csv`: mean and 10th/50th/90th percentiles per dataset and label;
+- `correlations.csv`: Spearman correlation of each statistic with the mean logit, per
+  dataset, over all images and **within each label**. The within-label rows are the ones
+  to read: across labels, any statistic that differs between the classes correlates with
+  the logit even if the network ignores it.
+- `coverage.csv`: the fraction of photos inside the test split's 1st–99th percentile range
+  of each statistic, a direct measure of how far the photos lie from the training
+  distribution on that statistic.
+
+How to read it:
+- A positive within-label correlation between dark fraction and logit on the photos, with
+  the photos outside the test range, would have supported the ink-density explanation.
+- Even then it would not prove it: correlation is not cause, and the photos differ in many
+  ways at once (CLAUDE.md, section 3).
+- The causal test is an intervention: a declared stage F condition, such as degradation
+  augmentation or binarization, chosen on synthetic validation data and then evaluated on
+  the photos.
+- The diagnostic reads the test split, which has already been used for final evaluation,
+  for description only.
+
+### Photo diagnostic results (`small_cnn_mixed`, 2026-12-05)
+
+From the human's run (`output/evaluation/small_cnn_mixed/diagnostics/`), on 1,680 test
+images and 396 photos. Almost nothing is padded (no renders, 3 photos), so the "content"
+statistics equal the whole-image ones.
+
+**Coverage: the photos lie entirely outside the renders in grey level.**
+
+| Statistic | Test 1st–99th percentile | Photos below | Photos above | Photos inside |
+|---|---|---|---|---|
+| Mean grey level | 0.942–0.993 | 396 | 0 | 0% |
+| Dark-pixel fraction | 0.006–0.058 | 0 | 346 | 13% |
+| SD of grey level | 0.058–0.214 | 14 | 0 | 96% |
+
+Every photo is darker overall than 99% of the renders, and most have more dark pixels.
+
+**Spearman correlation with the seed-averaged logit, within each label:**
+
+| Statistic | Photos, label 0 | Photos, label 1 | Test, label 0 | Test, label 1 |
+|---|---|---|---|---|
+| Mean grey level | +0.46 | +0.41 | +0.17 | +0.08 |
+| Dark-pixel fraction | −0.24 | −0.13 | −0.17 | −0.09 |
+| SD of grey level | −0.37 | +0.03 | −0.15 | −0.11 |
+
+With 198 photos per label, |ρ| above about 0.14 is unlikely by chance. Mean grey level and
+dark fraction overlap heavily, so they are not independent evidence.
+
+What this shows:
+- **The ink-density hypothesis is not supported.** Darker photos get *lower* logits, not
+  higher. Brighter photos, nearer the renders in grey level, get higher logits.
+- **The photos are off the training distribution in grey level, and the network calls all
+  of them "benzene ring".** Within the photos, its logits follow brightness (ρ ≈ 0.4–0.46)
+  while it does not separate the classes (ROC-AUC 0.496).
+- On the renders, grey level barely tracks the logit (|ρ| ≤ 0.17 within labels).
+- **Limits.** These are correlations. A confound such as the source book could drive both
+  brightness and logit, and there is no per-photo information to check that (CLAUDE.md,
+  section 3). Why off-distribution images land on the positive side is not established.
+  The ResNet-18 trained from scratch puts every photo on the positive side in some seeds
+  and on the negative side in others (below), so the side is not fixed by the task.
+
+**Caution for stage F.** This diagnostic makes grey-level conditions (contrast
+normalization, binarization, paper-tint and lighting augmentation) the obvious next step.
+Choosing them after seeing photo statistics and photo logits lets the photos influence
+which methods are tried, and the stage F write-up must say so. The choice can also be
+justified without the photos: printed paper photographed under room light is not
+pure white. Whatever is tried, settings are chosen on synthetic validation data only, and
+every variant evaluated on the photos is reported (`photo_evaluations.csv`).
+
+### ResNet-18 evaluation results (stage D2, 2026-12-05)
+
+The best checkpoints of all 20 ResNet-18 runs (section 7) were scored once on the
+synthetic test split and the photos, with the classical baselines alongside. All four
+regimes are **exploratory**: the pre-declared primary comparison remains the small CNN's
+(section 8, result above). From the human's runs (`output/evaluation/resnet18_*_mixed/`).
+Mean ± SD over 5 seeds:
+
+| Regime | Test balanced accuracy | Test ROC-AUC | **Photo balanced accuracy** | Photo ROC-AUC | Photo ECE | Gap (test − photo) |
+|---|---|---|---|---|---|---|
+| (a) frozen + linear head | 0.710 ± 0.001 | 0.785 ± 0.001 | 0.552 ± 0.012 | 0.710 ± 0.012 | 0.266 | 0.159 |
+| (b) partial (layer4) | 0.877 ± 0.002 | 0.947 ± 0.002 | 0.684 ± 0.030 | 0.828 ± 0.026 | 0.245 | 0.193 |
+| (c) full fine-tuning | 0.965 ± 0.004 | 0.993 ± 0.001 | 0.720 ± 0.134 | 0.857 ± 0.070 | 0.183 | 0.245 |
+| (d) random initialization | 0.957 ± 0.003 | 0.989 ± 0.001 | 0.504 ± 0.008 | 0.592 ± 0.091 | 0.490 | 0.453 |
+| *small CNN (reference)* | *0.938 ± 0.005* | *0.983 ± 0.003* | *0.499 ± 0.001* | *0.496 ± 0.039* | *0.500* | *0.44* |
+| *gradient boosting, HOG* | *0.588* | *0.627* | *0.556* | *0.560* | *0.168* | *0.032* |
+
+Photo ROC-AUC is ranked by logits for the networks.
+
+Per seed, photo balanced accuracy:
+
+| Regime | Seeds 0–4 |
+|---|---|
+| (a) frozen | 0.561, 0.556, 0.556, 0.530, 0.556 |
+| (b) partial | 0.641, 0.687, 0.667, 0.710, 0.715 |
+| (c) full | 0.770, 0.616, 0.558, 0.894, 0.760 |
+| (d) scratch | 0.500, 0.500, 0.500, 0.500, 0.518 |
+
+**Paired comparisons with gradient boosting on HOG on the photos** (exploratory; McNemar,
+Holm-adjusted within each evaluation, not across the four):
+- (b): better in seeds 1, 3, and 4 (adjusted p = 0.007, 0.0006, 0.0005); not in seeds 0
+  and 2 (0.36, 0.053).
+- (c): better in seeds 0, 3, and 4 (adjusted p < 1e-7); not in seeds 1 and 2 (both 1.0).
+- (a) and (d): no seed differs (adjusted p ≥ 0.5).
+
+What the results show:
+- **ImageNet pretraining is what transfers to the photos.** The two regimes that start
+  from ImageNet weights and adapt them, (b) and (c), are the first models in the project
+  to rank the photos well above chance (ROC-AUC 0.83 and 0.86). The same architecture from
+  random initialization, (d), fails on the photos like the small CNN (0.50), although on
+  the synthetic test split (c) and (d) are almost equal (0.965 vs 0.957). The synthetic
+  test score does not predict photo performance.
+- **The frozen backbone transfers its ranking but not its decisions.** (a) ranks the
+  photos better than chance (0.71) yet predicts "benzene ring" for 169–184 of the 198
+  non-benzene photos: its photo logits are shifted toward the positive side.
+- **Seeds matter enormously for full fine-tuning.** (c)'s photo balanced accuracy ranges
+  from 0.558 to 0.894 across seeds that score 0.959–0.969 on the test split. Synthetic
+  validation cannot tell these seeds apart, so no seed can be chosen for the photos without
+  using the photos (CLAUDE.md, section 2). The result is the mean over seeds, 0.720 ±
+  0.134, not the best seed. This is the underspecification problem: many models fit the
+  synthetic data equally well but differ out of distribution.
+- **Decisions still lag behind ranking.** In (b) and (c), photo ROC-AUC (0.83–0.86) is
+  well above balanced accuracy (0.68–0.72), and most errors are false positives (e.g.
+  (b): 102–135 non-benzene photos called "benzene"). The photo logits are shifted relative
+  to the 0.5 threshold. Adjusting the threshold on the photos is not allowed (section 2); a
+  threshold fixed on synthetic data, or a declared, cross-validated calibration experiment
+  on the photos, would be separate conditions.
+- **Random initialization puts the photos at an arbitrary extreme.** Seeds 0 and 3 of (d)
+  call every photo "benzene ring", seeds 1 and 2 call every photo "no benzene ring", and
+  seed 4 almost every photo "no benzene ring". The from-scratch networks agree on the
+  renders and disagree completely on the photos.
+
+### ResNet-18 photo diagnostic results (2026-12-05)
+
+The photo diagnostic (section 9) was run on all four regimes. Coverage is the same as for
+the small CNN (it depends only on the images): no photo lies inside the renders' range of
+mean grey level, and 13% inside their range of dark-pixel fraction.
+
+**Seed-averaged logit, mean (10th–90th percentile), by dataset and label:**
+
+| Model | Test, no ring | Test, ring | Photos, no ring | Photos, ring |
+|---|---|---|---|---|
+| (a) frozen | −0.35 (−1.5 to 0.7) | 0.63 (−0.5 to 1.8) | 1.26 (−0.1 to 2.6) | 2.11 (0.7 to 3.3) |
+| (b) partial | −6.1 (−11.3 to 0.2) | 6.7 (−0.7 to 14.0) | 1.07 (−4.0 to 6.4) | 6.81 (2.3 to 11.0) |
+| (c) full | −9.1 (−12.7 to −4.6) | 10.6 (4.6 to 16.3) | −0.41 (−2.8 to 2.2) | 4.23 (0.9 to 7.8) |
+| (d) scratch | −9.7 (−12.7 to −5.6) | 14.0 (6.0 to 22.5) | 11.4 (9.1 to 13.7) | 12.2 (10.0 to 15.1) |
+| *small CNN* | *−5.8 (−9.2 to −1.7)* | *8.4 (2.0 to 17.3)* | *112 (99 to 125)* | *111 (99 to 123)* |
+
+**Spearman correlation with the seed-averaged logit, within each label, on the photos**
+(no ring / ring):
+
+| Model | Mean grey level | Dark-pixel fraction |
+|---|---|---|
+| (a) frozen | −0.10 / −0.03 | +0.06 / +0.14 |
+| (b) partial | +0.00 / +0.03 | −0.01 / −0.16 |
+| (c) full | +0.02 / +0.14 | +0.03 / −0.11 |
+| (d) scratch | −0.52 / −0.51 | +0.64 / +0.65 |
+| *small CNN* | *+0.46 / +0.41* | *−0.24 / −0.13* |
+
+On the test split, every model's within-label correlations are |ρ| ≤ 0.21.
+
+What this shows:
+- **The pretrained regimes keep the photos in a sensible logit range and separate the
+  classes there.** In (c), the photo classes are about 4.6 logits apart (−0.4 vs 4.2),
+  compressed relative to the renders (−9.1 vs 10.6) and shifted toward "benzene ring",
+  which explains the false positives at the 0.5 threshold. The small CNN's photo logits
+  (about 112) lie far beyond anything it produced on renders (90th percentile about 17).
+- **Pretrained features barely track grey level on the photos** (|ρ| ≤ 0.16), while both
+  from-scratch networks do, strongly and in **opposite directions**: darker photos get
+  higher logits in ResNet-18 (d) (ρ ≈ +0.64 for dark fraction) and lower logits in the
+  small CNN (ρ ≈ −0.24). A network trained from scratch on black-on-white renders appears
+  to use global grey level on images far outside its training range, in a direction that
+  depends on the architecture and the seed.
+- **Caveats.** For (d), seed-averaging mixes seeds whose photo logits have opposite signs,
+  so its mean logit summarizes the seeds poorly; the strong correlations may come mostly
+  from the seeds with the largest logits. All of these are correlations, with the
+  confounds noted for the small CNN's diagnostic.
+
+**Implication for stage F.** Pretraining narrowed the gap that the grey-level shift
+created, but did not close it. Grey-level conditions (contrast normalization,
+binarization, tint and lighting augmentation) remain natural next conditions, now with a
+from-scratch vs pretrained contrast to test them on. The caution above applies: these
+conditions were suggested by photo statistics, and the write-up must say so.
+
 ### General
 
 - **Metrics:** balanced accuracy (primary unless a config says otherwise), ROC-AUC, PR-AUC,
@@ -1164,7 +1520,11 @@ output/
         ├── metrics.csv, comparisons.csv, calibration.csv, gap.csv
         ├── seed_summary.csv, primary.json   # CNN experiments only
         ├── photo_index.csv
-        └── summary.json
+        ├── summary.json
+        └── diagnostics/             # photo diagnostic, CNN experiments (section 9)
+            ├── image_stats.csv, group_summary.csv
+            ├── correlations.csv, coverage.csv
+            └── summary.json
 ```
 
 Attribution overlays and the review sheet (stages E and F) will be added under

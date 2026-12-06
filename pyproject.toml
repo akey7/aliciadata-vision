@@ -121,7 +121,7 @@ follow_imports_for_stubs = true
 
 [[tool.mypy.overrides]]
 # Third-party packages without type information.
-module = ["captum.*", "sklearn.*", "skimage.*"]
+module = ["captum.*", "sklearn.*", "skimage.*", "torchvision", "torchvision.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]

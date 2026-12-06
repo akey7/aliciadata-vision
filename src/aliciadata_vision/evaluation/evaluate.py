@@ -35,7 +35,10 @@ Two kinds of experiment:
   ``output/runs/<name>/seed_<seed>/``, one model per seed, optionally with the baselines
   scored alongside (``--baselines``) so comparisons are paired. Adds ``seed_summary.csv``
   (mean and SD over seeds) and, if the config declares one, ``primary.json`` (the
-  pre-declared primary comparison: the seed-averaged metric vs one baseline).
+  pre-declared primary comparison: the seed-averaged metric vs one baseline). The
+  prediction tables also hold each network's raw ``logit``, and ROC-AUC / PR-AUC are
+  computed from the logits (``rank_score`` in ``metrics.csv``), because probabilities that
+  saturate to exactly 0 or 1 tie and lose the ranking.
 
 Usage::
 
@@ -94,10 +97,11 @@ from aliciadata_vision.evaluation.metrics import (
     holm_adjust,
     mcnemar_exact,
     paired_bootstrap_difference,
+    pr_auc,
     roc_auc,
 )
 from aliciadata_vision.models.baselines import BaselineSpec
-from aliciadata_vision.models.networks import NetworkConfig, build_network
+from aliciadata_vision.models.networks import build_network, parse_network_config
 from aliciadata_vision.training.config import (
     BaselineExperimentConfig,
     CNNExperimentConfig,
@@ -117,8 +121,9 @@ from aliciadata_vision.training.train import (
     CHECKPOINT_DIR,
     load_checkpoint,
     make_loader,
-    predict,
+    predict_logits,
     seed_dir,
+    sigmoid,
 )
 from aliciadata_vision.training.train import OUTPUT_SUBDIR as RUNS_SUBDIR
 from aliciadata_vision.utils.device import get_device
@@ -235,7 +240,15 @@ def _metric_rows(
     *,
     n_bootstrap: int,
     seed: int,
+    rank_scores: dict[str, FloatArray] | None = None,
 ) -> list[dict[str, Any]]:
+    """One metrics row per model and slice.
+
+    ``rank_scores`` (model -> raw logit per row) replace the probabilities for ROC-AUC,
+    PR-AUC and the ROC-AUC CI: the ranking is the same, but logits keep apart images whose
+    float probabilities saturate to exactly 0 or 1 (ties would push the AUC towards 0.5).
+    """
+    rank_scores = rank_scores or {}
     rows: list[dict[str, Any]] = []
     group_array = np.asarray(groups, dtype=object)
     for slice_index, (slice_name, mask) in enumerate(slices.items()):
@@ -248,15 +261,21 @@ def _metric_rows(
         for model, proba in probabilities.items():
             p_slice = proba[mask]
             pred = _predict(p_slice)
+            has_logits = model in rank_scores
+            r_slice = rank_scores[model][mask] if has_logits else p_slice
+            metrics = binary_metrics(y_slice, p_slice)
+            metrics["roc_auc"] = roc_auc(y_slice, r_slice)
+            metrics["pr_auc"] = pr_auc(y_slice, r_slice)
             ba_low, ba_high = bootstrap_ci(samples, _ba_statistic(y_slice, pred), CI_LEVEL)
-            auc_low, auc_high = bootstrap_ci(samples, _auc_statistic(y_slice, p_slice), CI_LEVEL)
+            auc_low, auc_high = bootstrap_ci(samples, _auc_statistic(y_slice, r_slice), CI_LEVEL)
             rows.append(
                 {
                     "model": model,
                     "dataset": dataset,
                     "slice": slice_name,
                     "n_groups": len(set(slice_groups)),
-                    **binary_metrics(y_slice, p_slice),
+                    "rank_score": "logit" if has_logits else "probability",
+                    **metrics,
                     "balanced_accuracy_ci_low": ba_low,
                     "balanced_accuracy_ci_high": ba_high,
                     "roc_auc_ci_low": auc_low,
@@ -362,13 +381,18 @@ def _gap_rows(
 
 
 def _prediction_frame(
-    base: pd.DataFrame, probabilities: dict[str, FloatArray], run_id: str
+    base: pd.DataFrame,
+    probabilities: dict[str, FloatArray],
+    run_id: str,
+    logits: dict[str, FloatArray],
 ) -> pd.DataFrame:
     frames = []
     for model, proba in probabilities.items():
         frame = base.copy()
         frame.insert(0, "run_id", run_id)
         frame.insert(1, "model", model)
+        # Raw logit for networks; NaN for the classical baselines (they have none).
+        frame["logit"] = logits.get(model, np.nan)
         frame["probability"] = proba
         frame["predicted"] = _predict(proba)
         frame["correct"] = frame["predicted"] == frame["label"]
@@ -385,6 +409,8 @@ def evaluate_scores(
     run_id: str,
     n_bootstrap: int = DEFAULT_N_BOOTSTRAP,
     seed: int = 0,
+    test_logits: dict[str, FloatArray] | None = None,
+    photo_logits: dict[str, FloatArray] | None = None,
 ) -> EvaluationTables:
     """Compute every evaluation table from per-image probabilities.
 
@@ -397,14 +423,29 @@ def evaluate_scores(
         run_id: Written into the prediction tables (the evaluation's name).
         n_bootstrap: Bootstrap resamples for every CI and paired comparison.
         seed: Seed for the bootstrap resamples.
+        test_logits: Optional raw logits (model name -> array like ``test_proba``) for the
+            models that have them (the networks). Used for ROC-AUC and PR-AUC instead of the
+            probabilities, and written to the prediction tables as ``logit``.
+        photo_logits: The same for the photos; must name the same models in order.
 
     Raises:
-        ValueError: If the model names differ between the two sets or an array length is
-            wrong.
+        ValueError: If the model names differ between the two sets, an array length is
+            wrong, or the logits name unknown models or differ between the two sets.
     """
+    test_logits = test_logits or {}
+    photo_logits = photo_logits or {}
     if list(test_proba) != list(photo_proba):
         raise ValueError("test_proba and photo_proba must have the same models in order")
-    for name, frame, scores in ((TEST, test, test_proba), (PHOTOS, photos, photo_proba)):
+    if list(test_logits) != list(photo_logits):
+        raise ValueError("test_logits and photo_logits must have the same models in order")
+    if not set(test_logits) <= set(test_proba):
+        raise ValueError("logits given for models without probabilities")
+    for name, frame, scores in (
+        (TEST, test, test_proba),
+        (PHOTOS, photos, photo_proba),
+        (TEST, test, test_logits),
+        (PHOTOS, photos, photo_logits),
+    ):
         for model, proba in scores.items():
             if proba.shape != (len(frame),):
                 raise ValueError(f"{model} on {name}: {proba.shape} for {len(frame)} rows")
@@ -423,6 +464,7 @@ def evaluate_scores(
         slice_masks(test),
         n_bootstrap=n_bootstrap,
         seed=seed,
+        rank_scores=test_logits,
     ) + _metric_rows(
         PHOTOS,
         y_photo,
@@ -431,6 +473,7 @@ def evaluate_scores(
         photo_slices,
         n_bootstrap=n_bootstrap,
         seed=seed + 1000,
+        rank_scores=photo_logits,
     )
     comparisons = _comparison_rows(
         TEST, y_test, test_groups, test_proba, n_bootstrap=n_bootstrap, seed=seed + 2000
@@ -447,8 +490,10 @@ def evaluate_scores(
     ]
     photo_columns = ["image_id", "file_path", "label", "class_name"]
     return EvaluationTables(
-        predictions_test=_prediction_frame(test[test_columns], test_proba, run_id),
-        predictions_photos=_prediction_frame(photos[photo_columns], photo_proba, run_id),
+        predictions_test=_prediction_frame(test[test_columns], test_proba, run_id, test_logits),
+        predictions_photos=_prediction_frame(
+            photos[photo_columns], photo_proba, run_id, photo_logits
+        ),
         metrics=pd.DataFrame(metrics),
         comparisons=pd.DataFrame(comparisons),
         calibration=pd.DataFrame(calibration),
@@ -750,13 +795,32 @@ def cnn_model_name(experiment: str, seed: int) -> str:
     return f"{experiment}_seed{seed}"
 
 
+@dataclass(frozen=True)
+class CNNScores:
+    """Per-image outputs of every seed's best checkpoint (model name -> array, seed order)."""
+
+    test_logits: dict[str, FloatArray]
+    photo_logits: dict[str, FloatArray]
+    preprocess_config: PreprocessConfig
+
+    @property
+    def test_proba(self) -> dict[str, FloatArray]:
+        """Probabilities of class 1 on the test split (sigmoid of the logits)."""
+        return {name: sigmoid(z) for name, z in self.test_logits.items()}
+
+    @property
+    def photo_proba(self) -> dict[str, FloatArray]:
+        """Probabilities of class 1 on the photos (sigmoid of the logits)."""
+        return {name: sigmoid(z) for name, z in self.photo_logits.items()}
+
+
 def score_cnn_runs(
     config: CNNExperimentConfig, data: EvaluationData, output_dir: Path
-) -> tuple[dict[str, FloatArray], dict[str, FloatArray], PreprocessConfig]:
+) -> CNNScores:
     """Score each seed's best checkpoint on the test split and the photos.
 
     Returns:
-        Test and photo probabilities (model name -> array, in seed order) and the
+        Raw logits on both sets (probabilities are derived from them) and the
         preprocessing used.
 
     Raises:
@@ -806,20 +870,23 @@ def score_cnn_runs(
     }
     expected = {TEST: data.test["label"], PHOTOS: data.photos["label"]}
 
-    test_proba: dict[str, FloatArray] = {}
-    photo_proba: dict[str, FloatArray] = {}
+    test_logits: dict[str, FloatArray] = {}
+    photo_logits: dict[str, FloatArray] = {}
     for seed, checkpoint in checkpoints.items():
-        network = build_network(NetworkConfig.model_validate(checkpoint["network_config"]))
+        # The checkpoint holds every weight: no ImageNet download needed.
+        network = build_network(
+            parse_network_config(checkpoint["network_config"]), load_pretrained=False
+        )
         network.load_state_dict(checkpoint["model_state"])
         network.to(device)
         name = cnn_model_name(config.name, seed)
         logger.info("Scoring %s (best epoch %s)", name, checkpoint.get("epoch"))
-        for dataset, out in ((TEST, test_proba), (PHOTOS, photo_proba)):
-            y, proba, _ = predict(network, loaders[dataset], device)
+        for dataset, out in ((TEST, test_logits), (PHOTOS, photo_logits)):
+            y, logits = predict_logits(network, loaders[dataset], device)
             if not np.array_equal(y, np.asarray(expected[dataset], dtype=np.int64)):
                 raise RuntimeError(f"{dataset} images were scored out of order")
-            out[name] = proba
-    return test_proba, photo_proba, preprocess_config
+            out[name] = logits
+    return CNNScores(test_logits, photo_logits, preprocess_config)
 
 
 SUMMARY_METRICS: tuple[str, ...] = (
@@ -948,8 +1015,10 @@ def run_cnn(
                 f"{data.data_config.name!r}"
             )
 
-    cnn_test, cnn_photo, preprocess_config = score_cnn_runs(config, data, output_dir)
-    test_proba, photo_proba = dict(cnn_test), dict(cnn_photo)
+    cnn = score_cnn_runs(config, data, output_dir)
+    preprocess_config = cnn.preprocess_config
+    cnn_test = cnn.test_proba
+    test_proba, photo_proba = dict(cnn_test), cnn.photo_proba
     baseline_preprocess: dict[str, Any] | None = None
     if baselines is not None:
         b_test, b_photo, b_preprocess, _ = _baseline_scores(baselines, data, output_dir)
@@ -965,6 +1034,8 @@ def run_cnn(
         run_id=config.name,
         n_bootstrap=n_bootstrap,
         seed=bootstrap_seed,
+        test_logits=cnn.test_logits,
+        photo_logits=cnn.photo_logits,
     )
     seeds_table = seed_summary(tables.metrics, config.name, list(cnn_test))
     primary_result: dict[str, Any] | None = None

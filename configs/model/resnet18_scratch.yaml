@@ -1,0 +1,12 @@
+# ResNet-18, regime (d): the same architecture from random initialization, trained in full
+# (docs/SYSTEM_ARCHITECTURE.md, section 7, "Transfer learning"). Same input as (a)-(c),
+# so the regimes differ only in initialization and in what is trained.
+# Schema: aliciadata_vision.models.networks.ResNetConfig.
+
+kind: resnet
+name: resnet18_scratch
+arch: resnet18
+in_channels: 3
+pretrained: false
+trainable: all
+dropout: 0.2
