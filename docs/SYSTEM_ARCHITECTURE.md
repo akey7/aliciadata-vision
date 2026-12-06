@@ -1560,6 +1560,180 @@ conditions were suggested by photo statistics, and the write-up must say so.
 - **Synthetic-to-real gap:** every model is evaluated on both the synthetic test set and the
   photos, and the gap is reported for every condition.
 
+### Interpretability: Grad-CAM (stage F3, implemented 2026-12-06)
+
+`aliciadata_vision.evaluation.attribution`, driven by
+`configs/attribution/gradcam_full_degradation.yaml`. The config explains ResNet-18 full
+fine-tuning with degradation off (`resnet18_full_mixed`) and on
+(`resnet18_full_mixed_degrade`), all 5 seeds' best checkpoints.
+
+**Question.** Do the networks call "benzene ring" because of the ring? And did degradation
+training (section 8) change *where* they look, or only how they decide?
+
+**Method.**
+
+- **Grad-CAM of the benzene logit.** The last convolutional stage (`layer4`, 512 × 7 × 7 at
+  224 px) is weighted by the mean gradient of the logit per channel, summed over channels,
+  and passed through ReLU. The 7 × 7 map is upsampled bilinearly to 224 × 224.
+- **Implementation:** a forward hook. A unit test checks that it equals Captum's
+  `LayerGradCam`.
+- **Same for renders and photos:** the networks are in evaluation mode, and images get the
+  same preprocessing as in evaluation.
+- **Always the benzene logit, never the predicted class.** For a false positive, the map
+  shows what drove the "benzene ring" call.
+- **Resolution.** A 7 × 7 map has cells of 32 px, about the size of one ring at typical bond
+  lengths. So Grad-CAM can say *which region* drove a decision, not which bond.
+
+**Localization scores** (synthetic test positives; ring mask = filled polygons of every
+`benzene` region from `regions_json`, mapped into preprocessed pixels):
+
+| Score | Meaning | Chance level |
+|---|---|---|
+| `pointing_hit` | The map's maximum lies inside a ring (pointing game) | ≈ `ring_area` |
+| `ring_mass` | Share of the map inside the rings | `ring_area` |
+| `enrichment` | `ring_mass / ring_area` | 1 |
+| `iou` | IoU of the ring mask and the same number of top-valued map pixels | small |
+| `edge_mass` | Share of the map in the border band (outer 15%; captions, page edges) | ≈ 0.51 (band area) |
+
+- **Empty maps** (no positive evidence anywhere) get NaN scores, and they are counted.
+- **Generic masks:** the functions take a boolean mask, so hand-drawn ring masks for the
+  photos would work unchanged.
+- **Ring area as context:** `ring_mass` must be read against `ring_area`, because a large
+  ring collects map mass by chance. `enrichment` makes that explicit.
+
+**Pre-declared primary comparison (2026-12-06, before any attribution was computed):**
+`ring_mass`, averaged over the 5 seeds per test positive and then over images, degradation
+on minus off. Test: paired bootstrap over molecules, so each molecule's Kekulé and circle
+images move together. Everything else is exploratory: the other scores, the per-style and
+correct/incorrect slices, the photo maps, and the sanity check.
+
+**Sanity check (model-parameter randomization, Adebayo et al. 2018).** It uses the first
+seed's network and the same architecture with every weight re-initialized at random
+(independent, not cascading).
+- **Data:** 200 seeded test positives.
+- **What is reported:**
+  - the Spearman rank correlation between the two networks' 7 × 7 maps;
+  - each network's `ring_mass`; the random network's value is a chance reference.
+- **What to expect:** maps that explain the trained model should correlate weakly with the
+  random network's.
+
+**Photos (qualitative).** There are no ring positions for the photos.
+- **Maps:** each seed's map is scaled to a maximum of 1, then the 5 are averaged.
+- **Overlay:** the average is drawn over the network's preprocessed input.
+- **Grouping:** contact sheets per stage E vote outcome, with photos selected by the stage
+  E rule (all errors; a seeded sample of 48 correct photos per class).
+- **`edge_mass`:** recorded per photo, to see whether errors lean on captions or page edges.
+  `summary_photos.csv` gives its mean and median per experiment and vote outcome (TP, FP,
+  FN, TN, all), with empty maps counted and left out. It is descriptive: the stage E vote
+  outcome is itself a result, so this table is exploratory.
+
+**Example rule (synthetic).** 48 test positives, a seeded random sample, the same images
+for both experiments, with the ring polygons outlined.
+
+**Results (run 2026-12-06, `output/attribution/gradcam_full_degradation/`).** 840 test
+positives (420 molecules, each in both styles), 5 seeds per experiment, every image with a
+benzene region.
+
+*Primary comparison (pre-declared).*
+
+| | Off (`resnet18_full_mixed`) | On (`resnet18_full_mixed_degrade`) |
+|---|---|---|
+| `ring_mass`, seed-mean maps | 0.133 | 0.145 |
+| `ring_mass` per seed, mean ± SD | 0.134 ± 0.002 | 0.145 ± 0.007 |
+
+- **Difference (on − off):** +0.011, 95% CI 0.010 to 0.012 (paired bootstrap over
+  molecules, 2,000 resamples, p < 0.0005).
+- **Seed spread:** the lowest seed with degradation (0.137) is above the highest seed
+  without (0.136).
+- **Caveat on the interval:** the bootstrap resamples molecules only, so it leaves out
+  seed-to-seed variation. The seed spread is the better guide to how stable the effect is.
+- **Size of the effect:** real but modest, about 8% relative. Both models put about 3 times
+  their area's share of the map on the ring (`ring_area` 0.046).
+
+*Exploratory scores (seed-mean maps, all 840 test positives).*
+
+| Score | Off | On |
+|---|---|---|
+| `pointing_hit` | 0.626 | 0.667 |
+| `enrichment` | 3.12 | 3.43 |
+| `iou` | 0.386 | 0.424 |
+| `edge_mass` (band area ≈ 0.51) | 0.295 | 0.271 |
+
+- **By depiction style:** the gain is the same for both styles (`ring_mass` +0.012 circle,
+  +0.011 Kekulé). Pointing is lower for Kekulé than for circle in both experiments
+  (off 0.60 vs 0.65; on 0.64 vs 0.70).
+- **Missed test positives without degradation (22–31 per seed):**
+  - the maps sit on the border: `edge_mass` 0.46–0.60, against 0.28–0.29 for correct images;
+  - `ring_mass` is 0.07–0.10.
+- **Missed test positives with degradation:** more mixed. Empty maps (no positive evidence
+  for "benzene" anywhere) occur almost only here: 19 image-seed pairs with degradation,
+  3 without.
+- **Synthetic contact sheets:** the seed-mean maps of the two experiments look almost the
+  same at this 7 × 7 resolution.
+
+*Sanity check (seed 0, 200 test positives).*
+- **Correlation:** the trained maps are essentially uncorrelated with the randomized
+  network's. Spearman mean 0.014 without degradation and 0.013 with it; median 0.02 for both.
+- **Empty random maps:** 85 of the randomized network's 200 maps are empty, so the
+  correlation is undefined for them (85 and 86 images).
+- **Ring mass:** randomized 0.034, against 0.127 (off) and 0.147 (on). The randomized
+  network is below even `ring_area`.
+- **Verdict:** the maps depend on the learned weights.
+
+*Photos (qualitative).* This is Claude's reading of the contact sheets, not error
+categories recorded by the human.
+- **Correct positives:**
+  - With degradation: compact maps centred on the ring, in nearly every sampled photo.
+  - Without degradation: also on the ring for most confident photos. Lower-probability
+    photos have diffuse maps, often on a substituent label or the top edge.
+- **False positives with degradation (35):** the peak is usually on one of two things:
+  - an atom-label group beside a ring (`CH3`, `OCH3`, `CH2OH`, `CHCl3`, `CH(CH3)2`);
+  - a six-membered ring drawn with one or two C=C bonds (cyclohexenes, cyclohexadienes).
+
+  A few peaks sit on caption text.
+- **False positives without degradation (74):** the maps are broader, and often spread
+  over text bands or the top of the photo.
+- **Photo `edge_mass` by vote outcome** (`summary_photos.csv`, re-run 2026-12-06):
+
+  | Outcome | Off: n | Off: mean (median) | On: n | On: mean (median) |
+  |---|---|---|---|---|
+  | TP | 193 | 0.38 (0.40) | 190 | 0.28 (0.28) |
+  | FP | 74 | 0.48 (0.47) | 35 | 0.40 (0.40) |
+  | FN | 5 | 0.55 (0.56) | 8 | 0.31 (0.32) |
+  | TN | 124 | 0.61 (0.61) | 163 | 0.59 (0.59) |
+  | All | 396 | 0.47 (0.47) | 396 | 0.41 (0.38) |
+
+  - **Chance level:** the border band covers 0.515 of the image.
+  - **Empty maps:** none without degradation. With degradation, 11: 10 TN and 1 FN.
+  - **Paired comparison:** only the "All" row covers the same photos in both experiments.
+    The outcome rows hold different photos per experiment, so read them as descriptions,
+    not paired comparisons. No test was run on this table.
+  - **Photos called benzene (TP, FP):** with degradation, the evidence for "benzene" sits
+    further from the border. TP moves well below chance (0.38 → 0.28). FP moves from close
+    to chance to below it (0.48 → 0.40), which matches the sheets: the FP peaks sit on
+    interior labels or rings, not on captions.
+  - **FN:** without degradation the maps lean to the border (0.55). With degradation they
+    are central (0.31), which fits close-ups where the ring fills the frame. Both cells are
+    tiny (5 and 8 photos).
+  - **TN:** high in both experiments (about 0.6). The map explains the benzene output, so
+    for a photo called negative it shows where the weak positive evidence lies, not what
+    drove the "no" decision. TN `edge_mass` is therefore not a sign of a border shortcut.
+  - **Reproducibility:** the re-run reproduced `primary.json` and `sanity.csv` exactly.
+- **False negatives with degradation (8):**
+  - Mostly close-up crops where the ring fills the frame. That is larger than any ring in
+    the synthetic images, so scale is a likely cause.
+  - Four of them (0088, 9786, 9831, 9843) are also missed without degradation.
+
+**Limitations.**
+- **Resolution:** a 7 × 7 grid at 224 px, about one ring per cell. The scores measure which
+  region drove the decision, not which bonds.
+- **Single method:** Grad-CAM only; no second attribution method to cross-check against.
+- **No photo scores:** there are no photo ring masks, so the photo findings are qualitative.
+- **Summary maps:** the photo maps are seed means.
+- **Shortcut on photos:** the false-positive peaks on substituent labels suggest that
+  "ring-adjacent atom label" is a partial shortcut. That is a hypothesis from the sheets,
+  not a measured result.
+
 ---
 
 ## 10. Photo ground truth and error review
@@ -1689,8 +1863,9 @@ sources. Selection rule, fixed in advance (CLAUDE.md, section 8):
 - `TP` and `TN`: a seeded random sample of at most 48 photos (`--sample-correct`; seed = the
   experiment's first seed), sorted the same way.
 
-They are for looking at the errors, not for labelling. Attribution overlays (stage F) will be
-added to them.
+They are for looking at the errors, not for labelling. Stage F3 draws the same selection again
+with Grad-CAM overlays (section 9, "Interpretability"), in
+`output/attribution/<run>/contact_sheets/<experiment>/`.
 
 ### Optional error categories
 
@@ -1787,11 +1962,19 @@ output/
             ├── review_counts.csv    # only if reviews/<experiment>_vote.csv exists
             ├── summary.json
             └── contact_sheets/FP_01.png, FN_01.png, TP_01.png, TN_01.png, ...
+└── attribution/<run>/               # Grad-CAM (stage F3, section 9)
+    ├── scores_test.csv              # per experiment, seed, test positive: scores
+    ├── summary.csv                  # mean scores per seed and seed mean, per slice
+    ├── scores_photos.csv            # per experiment and photo: edge_mass, peak, outcome
+    ├── summary_photos.csv           # photo edge_mass per experiment and vote outcome
+    ├── sanity.csv                   # model-parameter randomization check
+    ├── primary.json, summary.json
+    └── contact_sheets/<experiment>/test_positives_01.png, photos_FP_01.png, ...
 ```
 
 The human's optional error-category files live outside `output/`, in `reviews/` at the
-repository root (section 10). Attribution overlays (stage F) will be added to the contact
-sheets.
+repository root (section 10). Grad-CAM overlays of the same photo selection are in
+`attribution/<run>/contact_sheets/` (stage F3).
 
 ---
 

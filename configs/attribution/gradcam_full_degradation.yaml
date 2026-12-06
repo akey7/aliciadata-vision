@@ -1,0 +1,30 @@
+# Stage F3: Grad-CAM on ResNet-18 full fine-tuning, degradation off vs on
+# (docs/SYSTEM_ARCHITECTURE.md, section 9, "Interpretability").
+# Schema: aliciadata_vision.evaluation.attribution.AttributionConfig.
+#
+# Explains the benzene logit of each seed's best checkpoint (layer4, 7 x 7 at 224 px).
+# Scores are computed on the synthetic test positives, whose ring positions are known.
+# Photos get seed-mean overlays on contact sheets, grouped by the stage E vote outcome.
+# Both experiments must be trained, evaluated, and majority-voted already.
+
+name: gradcam_full_degradation
+experiments:
+  - configs/experiment/resnet18_full_mixed.yaml
+  - configs/experiment/resnet18_full_mixed_degrade.yaml
+method: grad_cam
+region_kind: benzene
+# Border band for edge_mass: where captions and page edges sit (as the distractor text).
+edge_band: 0.15
+batch_size: 32
+sanity_images: 200
+sheet_sample: 48
+n_bootstrap: 2000
+
+# Pre-declared before any attribution was computed (2026-12-06): ring_mass (share of the
+# Grad-CAM map inside the benzene rings), mean over seeds per test positive, then over
+# images; degradation on minus off; paired bootstrap over molecules. Everything else
+# (pointing game, enrichment, IoU, edge mass, per-style slices, photo sheets) is exploratory.
+primary_comparison:
+  experiment: configs/experiment/resnet18_full_mixed_degrade.yaml
+  reference: configs/experiment/resnet18_full_mixed.yaml
+  score: ring_mass
