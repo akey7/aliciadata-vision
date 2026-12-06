@@ -185,9 +185,7 @@ def _data(tmp_path: Path) -> tuple[Path, Path]:
                         "label": label,
                         "split": split,
                         "aromatic_style": "circle" if i % 2 else "kekule",
-                        "regions_json": regions_to_json(
-                            [_ring(block)] if label else [], (64, 64)
-                        ),
+                        "regions_json": regions_to_json([_ring(block)] if label else [], (64, 64)),
                     }
                 )
     pd.DataFrame(rows).to_csv(folder / "image_metadata.csv", index=False)

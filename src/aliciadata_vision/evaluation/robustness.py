@@ -108,7 +108,7 @@ SCOPES: tuple[str, ...] = ("unseen", "f1_overlap", "all")
 
 
 class RobustnessComparison(BaseModel):
-    """The pre-declared primary comparison: ``unseen`` robustness, experiment − reference."""
+    """The pre-declared primary comparison: ``unseen`` robustness, experiment minus reference."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -552,7 +552,7 @@ def primary_result(
     reference: str,
     n_molecules: int,
 ) -> dict[str, Any]:
-    """The pre-declared comparison: ``unseen`` aggregate, seed mean, experiment − reference."""
+    """The pre-declared comparison: ``unseen`` aggregate, seed mean, experiment minus reference."""
 
     def value(name: str) -> float:
         return float(scope_mean(analysis.full[name], conditions, "unseen").mean())
@@ -614,20 +614,21 @@ def photo_tables(
     Exploratory: one point per experiment. Photo accuracy is read from the existing
     evaluation (``seed_summary.csv``), with that evaluation's photo class balance.
     """
-    wide = summary.pivot(index="experiment", columns="scope", values="balanced_accuracy_mean")
+    measures = list(dict.fromkeys(str(s) for s in summary["scope"]))
     rows = []
     for name in names:
         photo, balance = _photo_accuracy(output_dir, name)
+        own = summary[summary["experiment"] == name]
+        values = dict(zip(own["scope"].astype(str), own["balanced_accuracy_mean"], strict=True))
         rows.append(
             {
                 "experiment": name,
                 "photo_balanced_accuracy": photo,
                 "photo_class_balance": balance,
-                **{str(k): float(v) for k, v in wide.loc[name].items()},
+                **{m: float(values[m]) for m in measures},
             }
         )
     relation = pd.DataFrame(rows)
-    measures = [str(c) for c in wide.columns]
     correlations = []
     usable = relation[relation["photo_balanced_accuracy"].notna()]
     for measure in measures:
