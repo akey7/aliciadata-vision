@@ -22,15 +22,17 @@ The project studies **synthetic-to-real transfer**. Models are trained only on d
 rendered with RDKit, where labels come from an explicit, versioned SMARTS substructure query
 and the exact position of every atom is known. They are then evaluated, frozen, on roughly
 400 photographs of diagrams in old textbooks: printed, aged, and photographed under
-uncontrolled conditions. A person reviews every photo classification by hand.
+uncontrolled conditions. A person sorted every photo into its class folder before any model was
+trained; those folders are the ground truth, and every misclassified photo is laid out for
+inspection.
 
 Three pillars organize the work. **Transfer learning:** ImageNet-pretrained backbones under
 frozen, partial, and full fine-tuning, compared with random initialization across learning
 curves of nested training-set sizes. **Robustness:** degradation curves under controlled
 geometric, photometric, and depiction-style shifts, related to the real shift in the
 photographs. **Interpretability:** attribution maps scored quantitatively against known ring
-locations on synthetic images, with sanity checks, and used qualitatively in the human review
-of photos.
+locations on synthetic images, with sanity checks, and used qualitatively to inspect the photo
+errors.
 
 Rigor measures include molecule-level and Bemis–Murcko scaffold splits with deduplication,
 dummy, classical, and small-CNN baselines, multi-seed runs with confidence intervals and
@@ -54,7 +56,7 @@ uv run pytest -m "not slow"
 ## How it works
 
 See [docs/SYSTEM_ARCHITECTURE.md](docs/SYSTEM_ARCHITECTURE.md) for the pipeline from data
-generation to evaluation, the label definition, the splitting strategy, and the human-review
+generation to evaluation, the label definition, the splitting strategy, and the error-review
 workflow for the textbook photographs.
 
 ## Methods and results

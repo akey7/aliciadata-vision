@@ -13,6 +13,12 @@ statistics are recomputed on a fixed sample of training images
 weights; the saved checkpoints contain these recomputed statistics. Early stopping cannot
 end a run before ``training.min_epochs``.
 
+Stage F1: with a ``degradation_config``, training batches (and the BatchNorm recalibration
+batches) are degraded on the device (:mod:`aliciadata_vision.training.degradation`);
+validation batches never are. With ``training.cache_images``, images are prepared once and
+kept in memory (:mod:`aliciadata_vision.training.inputs`). Either one switches to the uint8
+input path; without degradation it gives the same network input as the standard path.
+
 Writes ``output/runs/<experiment name>/seed_<seed>/``:
 
 - ``config.resolved.yaml``: the experiment, network, preprocessing, and data configs;
@@ -38,7 +44,7 @@ import json
 import logging
 import math
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -75,6 +81,12 @@ from aliciadata_vision.training.config import (
     load_cnn_config,
     resolve_config_path,
 )
+from aliciadata_vision.training.degradation import (
+    DegradationConfig,
+    Degrader,
+    load_degradation_config,
+)
+from aliciadata_vision.training.inputs import BatchFinisher, PreparedImages, cache_images
 from aliciadata_vision.utils.device import describe_device, get_device
 from aliciadata_vision.utils.paths import get_data_dir, get_output_dir
 from aliciadata_vision.utils.provenance import environment_summary, git_commit
@@ -93,6 +105,8 @@ THRESHOLD = 0.5
 
 FloatArray = npt.NDArray[np.float64]
 IntArray = npt.NDArray[np.int64]
+# Turns a batch already on the device into network input (the uint8 input path).
+Prepare = Callable[[torch.Tensor], torch.Tensor]
 
 
 def seed_dir(output_dir: Path, experiment: str, seed: int) -> Path:
@@ -146,6 +160,11 @@ def _amp_enabled(mixed_precision: bool, device: torch.device) -> bool:
     return mixed_precision and device.type == "cuda"
 
 
+def _on_device(images: torch.Tensor, device: torch.device, prepare: Prepare | None) -> torch.Tensor:
+    images = images.to(device, non_blocking=True)
+    return images if prepare is None else prepare(images)
+
+
 def train_one_epoch(
     model: nn.Module,
     loader: DataLoader[tuple[torch.Tensor, int]],
@@ -155,13 +174,18 @@ def train_one_epoch(
     *,
     use_amp: bool,
     grad_clip_norm: float | None,
+    prepare: Prepare | None = None,
 ) -> float:
-    """One pass over ``loader``; returns the mean training loss per image."""
+    """One pass over ``loader``; returns the mean training loss per image.
+
+    ``prepare``, if given, turns each batch into network input on the device (the uint8
+    path of :mod:`aliciadata_vision.training.inputs`, with degradation for training).
+    """
     model.train()
     loss_fn = nn.BCEWithLogitsLoss(reduction="sum")
     total, count = 0.0, 0
     for images, labels in loader:
-        images = images.to(device, non_blocking=True)
+        images = _on_device(images, device, prepare)
         targets = labels.to(device, dtype=torch.float32, non_blocking=True)
         optimizer.zero_grad(set_to_none=True)
         with torch.autocast(device_type=device.type, dtype=torch.float16, enabled=use_amp):
@@ -181,6 +205,7 @@ def recalibrate_batch_norm(
     model: nn.Module,
     loader: DataLoader[tuple[torch.Tensor, int]],
     device: torch.device,
+    prepare: Prepare | None = None,
 ) -> int:
     """Recompute the running statistics of the BatchNorm layers that are being trained.
 
@@ -193,6 +218,9 @@ def recalibrate_batch_norm(
     Only layers that are in training mode after ``model.train()`` are recalibrated. Frozen
     layers of a transfer-learning network stay in evaluation mode, so their ImageNet
     statistics are kept.
+
+    ``prepare`` is applied to each batch as in training (with degradation, if any), so the
+    statistics describe the images the network is trained on.
 
     Returns:
         The number of images used (0 if no BatchNorm layer is trained; the model is then
@@ -212,7 +240,7 @@ def recalibrate_batch_norm(
     count = 0
     with torch.no_grad():
         for images, _ in loader:
-            model(images.to(device, non_blocking=True))
+            model(_on_device(images, device, prepare))
             count += len(images)
     for layer, momentum in zip(layers, momenta, strict=True):
         layer.momentum = momentum
@@ -224,11 +252,13 @@ def predict_logits(
     model: nn.Module,
     loader: DataLoader[tuple[torch.Tensor, int]],
     device: torch.device,
+    prepare: Prepare | None = None,
 ) -> tuple[IntArray, FloatArray]:
     """Raw logits of every image of ``loader`` (in order), in float32, without gradients.
 
     Logits keep the ranking of images whose probabilities round to exactly 0 or 1
-    (``|logit|`` above about 37), so rank metrics should use them.
+    (``|logit|`` above about 37), so rank metrics should use them. ``prepare`` turns
+    uint8 batches into network input (never degrading: pass an evaluation function).
 
     Returns:
         Labels ``(N,)`` and logits ``(N,)``.
@@ -238,7 +268,7 @@ def predict_logits(
     logits: list[FloatArray] = []
     with torch.no_grad():
         for images, batch_labels in loader:
-            out = model(images.to(device, non_blocking=True)).float()
+            out = model(_on_device(images, device, prepare)).float()
             logits.append(out.cpu().numpy().astype(np.float64))
             labels.append(batch_labels.numpy().astype(np.int64))
     if not logits:
@@ -263,13 +293,14 @@ def predict(
     model: nn.Module,
     loader: DataLoader[tuple[torch.Tensor, int]],
     device: torch.device,
+    prepare: Prepare | None = None,
 ) -> tuple[IntArray, FloatArray, float]:
     """Score every image of ``loader`` (in order) in float32, without gradients.
 
     Returns:
         Labels ``(N,)``, probabilities of class 1 ``(N,)``, and the mean BCE loss.
     """
-    y, z = predict_logits(model, loader, device)
+    y, z = predict_logits(model, loader, device, prepare)
     if len(z) == 0:
         return y, z, float("nan")
     proba = sigmoid(z)
@@ -291,7 +322,7 @@ def config_hash(resolved: dict[str, Any]) -> str:
 
 def _resolved_configs(
     config: CNNExperimentConfig,
-) -> tuple[dict[str, Any], NetworkConfig, PreprocessConfig, DataConfig]:
+) -> tuple[dict[str, Any], NetworkConfig, PreprocessConfig, DataConfig, DegradationConfig | None]:
     data_config = load_data_config(resolve_config_path(config.data_config))
     preprocess_config = load_preprocess_config(resolve_config_path(config.preprocess_config))
     network_config = load_network_config(resolve_config_path(config.network_config))
@@ -310,7 +341,16 @@ def _resolved_configs(
         "preprocess": preprocess_config.model_dump(mode="json"),
         "data": data_config.model_dump(mode="json"),
     }
-    return resolved, network_config, preprocess_config, data_config
+    degradation: DegradationConfig | None = None
+    if config.degradation_config is not None:
+        degradation = load_degradation_config(resolve_config_path(config.degradation_config))
+        if preprocess_config.contrast != "none":
+            raise ValueError(
+                "degradation needs the preprocessing's contrast: none (a contrast step must "
+                "come after the degradation, as it comes after the photos' real degradation)"
+            )
+        resolved["degradation"] = degradation.model_dump(mode="json")
+    return resolved, network_config, preprocess_config, data_config, degradation
 
 
 def train_seed(
@@ -346,7 +386,9 @@ def train_seed(
     if has_results and not overwrite:
         raise FileExistsError(f"{run_dir} already has results; use --overwrite")
 
-    resolved, network_config, preprocess_config, data_config = _resolved_configs(config)
+    resolved, network_config, preprocess_config, data_config, degradation = _resolved_configs(
+        config
+    )
     digest = config_hash(resolved)
     training = config.training
     seed_everything(seed, deterministic=training.deterministic)
@@ -361,20 +403,48 @@ def train_seed(
     for split, dataset in ((FIT_SPLIT, train_set), (EVAL_SPLIT, val_set)):
         if len(set(dataset.labels)) < 2:
             raise ValueError(f"the {split} split lacks a class")
+
+    # Standard path: finished float tensors from the workers. uint8 path (cache and/or
+    # degradation): prepared images, finished (and degraded) on the device.
+    finisher: BatchFinisher | None = None
+    train_source: Dataset[tuple[torch.Tensor, int]] = train_set
+    val_source: Dataset[tuple[torch.Tensor, int]] = val_set
+    num_workers = training.num_workers
+    if training.cache_images or degradation is not None:
+        degrader: Degrader | None = None
+        if degradation is not None:
+            fonts = [data_dir / font.path for font in data_config.render.fonts]
+            degrader = Degrader(
+                degradation,
+                device,
+                fonts=fonts,
+                image_size=preprocess_config.image_size,
+                seed=seed,
+            )
+        finisher = BatchFinisher(preprocess_config, degrader)
+        train_source, val_source = PreparedImages(train_set), PreparedImages(val_set)
+        if training.cache_images:
+            cache_args = {"batch_size": training.batch_size, "num_workers": num_workers}
+            train_source = cache_images(train_source, **cache_args)
+            val_source = cache_images(val_source, **cache_args)
+            num_workers = 0  # batches are slices of in-memory tensors
+    train_prepare = finisher.train_batch if finisher is not None else None
+    eval_prepare = finisher.eval_batch if finisher is not None else None
+
     loader_args: dict[str, Any] = {
         "batch_size": training.batch_size,
         "seed": seed,
-        "num_workers": training.num_workers,
+        "num_workers": num_workers,
         "device": device,
     }
-    train_loader = make_loader(train_set, shuffle=True, **loader_args)
-    val_loader = make_loader(val_set, shuffle=False, **loader_args)
+    train_loader = make_loader(train_source, shuffle=True, **loader_args)
+    val_loader = make_loader(val_source, shuffle=False, **loader_args)
     calibration_loader: DataLoader[tuple[torch.Tensor, int]] | None = None
     if training.bn_recalibration_images is not None:
         # The same seeded sample of training images every epoch.
         n_calibration = min(training.bn_recalibration_images, len(train_set))
         chosen = make_rng(seed).choice(len(train_set), size=n_calibration, replace=False)
-        calibration_set = Subset(train_set, sorted(int(i) for i in chosen))
+        calibration_set = Subset(train_source, sorted(int(i) for i in chosen))
         calibration_loader = make_loader(calibration_set, shuffle=False, **loader_args)
 
     model = build_network(network_config).to(device)
@@ -390,7 +460,8 @@ def train_seed(
     use_amp = _amp_enabled(training.mixed_precision, device)
     scaler = torch.amp.GradScaler(device.type, enabled=use_amp)
     logger.info(
-        "%s seed %d: %d train / %d val images, %d parameters, device %s, AMP %s",
+        "%s seed %d: %d train / %d val images, %d parameters, device %s, AMP %s, "
+        "degradation %s, cache %s",
         config.name,
         seed,
         len(train_set),
@@ -398,6 +469,8 @@ def train_seed(
         count_parameters(model),
         device,
         use_amp,
+        degradation.name if degradation is not None else "none",
+        training.cache_images,
     )
 
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -433,12 +506,13 @@ def train_seed(
             device,
             use_amp=use_amp,
             grad_clip_norm=training.grad_clip_norm,
+            prepare=train_prepare,
         )
         if scheduler is not None:
             scheduler.step()
         if calibration_loader is not None:
-            recalibrate_batch_norm(model, calibration_loader, device)
-        y_val, proba, val_loss = predict(model, val_loader, device)
+            recalibrate_batch_norm(model, calibration_loader, device, train_prepare)
+        y_val, proba, val_loss = predict(model, val_loader, device, eval_prepare)
         pred = (proba >= THRESHOLD).astype(np.int64)
         score = balanced_accuracy(y_val, pred)
         row = {
@@ -462,6 +536,9 @@ def train_seed(
             "network_config": network_config.model_dump(mode="json"),
             "preprocess_config": preprocess_config.model_dump(mode="json"),
             "train_styles": list(config.train_styles) if config.train_styles else None,
+            "degradation_config": (
+                degradation.model_dump(mode="json") if degradation is not None else None
+            ),
             "metadata_sha256": metadata_sha256,
             "model_state": model.state_dict(),
             "optimizer_state": optimizer.state_dict(),
@@ -506,6 +583,9 @@ def train_seed(
         "data_version": data_config.data_version,
         "metadata_sha256": metadata_sha256,
         "train_styles": list(config.train_styles) if config.train_styles else None,
+        "degradation": degradation.name if degradation is not None else None,
+        "degradation_families": degradation.enabled_families() if degradation else [],
+        "cache_images": training.cache_images,
         "fit_split": FIT_SPLIT,
         "selection_split": EVAL_SPLIT,
         "selection_metric": config.selection_metric,

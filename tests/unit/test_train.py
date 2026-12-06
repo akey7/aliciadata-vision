@@ -170,6 +170,69 @@ def test_same_seed_reproduces(tmp_path: Path) -> None:
         np.testing.assert_allclose(first[column], second[column], rtol=1e-5)
 
 
+def _training(tmp_path: Path, **changes: object) -> dict[str, object]:
+    """The test config's training settings with ``changes``."""
+    return {**_config(tmp_path).training.model_dump(), **changes}
+
+
+def test_image_cache_gives_the_same_run(tmp_path: Path) -> None:
+    data_dir = tmp_path / "data"
+    _dataset(data_dir)
+    standard = _config(tmp_path, seeds=[3])
+    cached = _config(tmp_path, seeds=[3], training=_training(tmp_path, cache_images=True))
+    run(standard, data_dir=data_dir, output_dir=tmp_path / "standard")
+    summary = run(cached, data_dir=data_dir, output_dir=tmp_path / "cached")[0]
+    assert summary["cache_images"] is True and summary["degradation"] is None
+    first = pd.read_csv(seed_dir(tmp_path / "standard", "unit_cnn", 3) / "metrics.csv")
+    second = pd.read_csv(seed_dir(tmp_path / "cached", "unit_cnn", 3) / "metrics.csv")
+    for column in ("train_loss", "val_loss", "val_balanced_accuracy"):
+        np.testing.assert_allclose(first[column], second[column], rtol=1e-4)
+
+
+def _degradation_file(tmp_path: Path) -> Path:
+    path = tmp_path / "degradation.yaml"
+    path.write_text("name: unit_degradation\nnoise: {p: 1.0, std: [0.05, 0.05]}\n", "utf-8")
+    return path
+
+
+def test_run_with_degradation(tmp_path: Path) -> None:
+    data_dir, out = tmp_path / "data", tmp_path / "output"
+    _dataset(data_dir)
+    config = _config(tmp_path, seeds=[0], degradation_config=str(_degradation_file(tmp_path)))
+    summary = run(config, data_dir=data_dir, output_dir=out)[0]
+    assert summary["degradation"] == "unit_degradation"
+    assert summary["degradation_families"][-1] == "jpeg"  # every family, in order
+    assert summary["cache_images"] is False  # degradation alone uses the uint8 path
+    assert summary["test_split_used"] is False and summary["photos_used"] is False
+    run_dir = seed_dir(out, "unit_cnn", 0)
+    resolved = yaml.safe_load((run_dir / "config.resolved.yaml").read_text(encoding="utf-8"))
+    assert resolved["degradation"]["name"] == "unit_degradation"
+    assert resolved["degradation"]["noise"]["std"] == [0.05, 0.05]
+    checkpoint = load_checkpoint(run_dir / "checkpoints" / "best.pt")
+    assert checkpoint["degradation_config"]["name"] == "unit_degradation"
+    # The preprocessing recorded for evaluation is the plain one: photos are not degraded.
+    assert checkpoint["preprocess_config"]["contrast"] == "none"
+
+    # Without degradation nothing about it is resolved or recorded.
+    plain = run(_config(tmp_path, seeds=[1]), data_dir=data_dir, output_dir=out)[0]
+    assert plain["degradation"] is None and plain["degradation_families"] == []
+    plain_resolved = yaml.safe_load(
+        (seed_dir(out, "unit_cnn", 1) / "config.resolved.yaml").read_text(encoding="utf-8")
+    )
+    assert "degradation" not in plain_resolved
+
+
+def test_degradation_needs_no_contrast_step(tmp_path: Path) -> None:
+    data_dir = tmp_path / "data"
+    _dataset(data_dir)
+    config = _config(tmp_path, seeds=[0], degradation_config=str(_degradation_file(tmp_path)))
+    (tmp_path / "preprocess.yaml").write_text(
+        "image_size: 32\nchannels: 1\nnormalize: none\ncontrast: autocontrast\n", "utf-8"
+    )
+    with pytest.raises(ValueError, match="contrast: none"):
+        run(config, data_dir=data_dir, output_dir=tmp_path / "output")
+
+
 def test_train_styles_filter(tmp_path: Path) -> None:
     data_dir, out = tmp_path / "data", tmp_path / "output"
     _dataset(data_dir)
@@ -424,3 +487,23 @@ def test_repository_resnet_configs() -> None:
             reference = shared
         assert shared == reference
     assert rates == {"frozen": 1e-3, "partial": 1e-4, "full": 1e-4, "scratch": 1e-3}
+
+
+def test_repository_degradation_config_differs_only_in_degradation() -> None:
+    # Stage F1: degradation on vs off must differ in nothing else that affects training.
+    root = find_project_root() / "configs" / "experiment"
+    off = load_cnn_config(root / "resnet18_full_mixed.yaml")
+    on = load_cnn_config(root / "resnet18_full_mixed_degrade.yaml")
+    assert off.degradation_config is None
+    assert on.degradation_config is not None
+    assert on.degradation_config.as_posix() == "configs/augment/photo_degradation.yaml"
+    ignored = {"name", "degradation_config", "primary_comparison", "training"}
+    assert on.model_dump(exclude=ignored) == off.model_dump(exclude=ignored)
+    # cache_images changes speed, not the network input (test_inputs.py).
+    speed_only = {"cache_images"}
+    assert on.training.model_dump(exclude=speed_only) == off.training.model_dump(exclude=speed_only)
+    primary = on.primary_comparison
+    assert primary is not None and primary.baseline is None
+    assert primary.reference_experiment is not None
+    assert primary.reference_experiment.as_posix() == "configs/experiment/resnet18_full_mixed.yaml"
+    assert (primary.dataset, primary.metric) == ("photos", "balanced_accuracy")

@@ -1,0 +1,42 @@
+# Stage F1: ResNet-18 full fine-tuning (as resnet18_full_mixed) trained with photo-like
+# degradation of the training images (configs/augment/photo_degradation.yaml).
+# docs/SYSTEM_ARCHITECTURE.md, section 8, "Photo-like degradation".
+#
+# Identical to resnet18_full_mixed except: degradation_config, and cache_images (a speed-up
+# that does not change the network input). Validation stays clean, so both experiments
+# select checkpoints the same way. The test split and the photos are never read in training.
+# Schema: aliciadata_vision.training.config.CNNExperimentConfig.
+
+name: resnet18_full_mixed_degrade
+seeds: [0, 1, 2, 3, 4]
+data_config: configs/data/default.yaml
+preprocess_config: configs/preprocess/default.yaml
+network_config: configs/model/resnet18_full.yaml
+train_styles: [kekule, circle]
+degradation_config: configs/augment/photo_degradation.yaml
+selection_metric: balanced_accuracy
+
+training:
+  device: auto
+  batch_size: 64
+  max_epochs: 60
+  min_epochs: 20
+  early_stopping_patience: 10
+  bn_recalibration_images: 2000
+  min_delta: 0.0
+  learning_rate: 0.0001
+  weight_decay: 0.0001
+  scheduler: cosine
+  grad_clip_norm: null
+  mixed_precision: true
+  num_workers: 4
+  cache_images: true
+  deterministic: false
+
+# Pre-declared before any run of this experiment (2026-12-06): photo balanced accuracy,
+# mean over the 5 seeds, degradation on (this experiment) minus off (resnet18_full_mixed),
+# paired bootstrap over the same photos. Everything else is exploratory.
+primary_comparison:
+  reference_experiment: configs/experiment/resnet18_full_mixed.yaml
+  dataset: photos
+  metric: balanced_accuracy

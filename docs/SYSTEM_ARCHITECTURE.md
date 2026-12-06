@@ -34,8 +34,8 @@ flowchart LR
     H --> I[Evaluation]
 
     I --> J[Synthetic test:<br/>metrics, robustness,<br/>localization scores]
-    I --> K[Photos:<br/>metrics with CIs,<br/>predictions, overlays,<br/>review sheet]
-    K --> L[Human review<br/>review file owned<br/>by the human]
+    I --> K[Photos vs folder labels:<br/>metrics with CIs,<br/>predictions, seed vote,<br/>contact sheets]
+    K --> L[Error review<br/>optional error categories<br/>owned by the human]
 ```
 
 The photographs are never used for training, model selection, early stopping, threshold
@@ -49,7 +49,8 @@ tuning, or augmentation tuning. Models are frozen before they see the photos.
 src/aliciadata_vision/
 ├── data/         # molecule labeling, deduplication, splitting, rendering, photo loader
 ├── models/       # baselines and deep architectures
-├── training/     # training loop, validation, checkpointing
+├── training/     # training loop, validation, checkpointing; photo-like degradation and
+│                 # the uint8 input path with the image cache (stage F1)
 ├── evaluation/   # metrics, robustness, interpretability, review outputs
 └── utils/        # device selection, seeding, paths, config loading, logging
 ```
@@ -438,7 +439,7 @@ Validation. The loader checks everything, then raises one error that lists every
 `Preprocessor` as the synthetic images.
 
 Photos carry no per-photo metadata beyond the label. The textbook sources are one list for
-the whole set, kept in the docs and shown in the review sheet header.
+the whole set, kept in the docs and shown in the contact-sheet headers.
 
 **Depiction convention.** According to the human who assembled the set, the photographed
 diagrams draw benzene rings with alternating double bonds; none uses an inscribed circle.
@@ -775,9 +776,9 @@ CNN experiment config (`CNNExperimentConfig`, e.g. `configs/experiment/small_cnn
   slow.
 - **Determinism:** `training.deterministic: true` requests deterministic algorithms (off
   by default on the GPU for speed, so GPU runs with the same seed can differ slightly).
-- **Not yet in stage D1:** training-time augmentation. The renders already vary in
-  rotation, mirroring, fonts, and line widths (section 6). The degradation augmentations
-  are stage F.
+- **Not in stage D:** training-time augmentation. The renders already vary in rotation,
+  mirroring, fonts, and line widths (section 6). The degradation augmentations are stage F1
+  ("Photo-like degradation" below).
 - **Evaluation:** `aliciadata_vision.evaluation.evaluate` scores each seed's best
   checkpoint once (section 9) and reports mean ± SD over seeds.
 
@@ -874,6 +875,139 @@ The default dataset has one Kekulé and one circle image of every molecule (sect
 - **Comparing conditions:** mixed training sees two images per molecule and the single-style
   conditions see one. Comparisons report both the number of molecules and the number of
   images, and learning curves are indexed by molecules per class.
+
+### Photo-like degradation (stage F1, pre-declared 2026-12-06)
+
+**Question.** Does training on renders degraded the way printing and photography degrade
+a page narrow the synthetic-to-real gap of ResNet-18 full fine-tuning? Without degradation
+that gap was 0.16–0.19 for every pretrained regime, with many false positives and a logit
+shift on the photos (section 9, section 10).
+
+**Conditions.** `resnet18_full_mixed_degrade` (degradation on) vs `resnet18_full_mixed`
+(off, the stage D2 runs). The two configs differ only in `degradation_config` and
+`training.cache_images`, which is a speed-up that does not change the network input; a test
+enforces this. Seeds 0–4, so the majority vote (section 10) also works.
+
+**Pre-declared primary comparison (2026-12-06, before any degraded run):** photo balanced
+accuracy, mean over the 5 seeds, degradation on minus off, with a paired bootstrap over the
+same 396 photos (`primary_comparison.reference_experiment`). Everything else is
+exploratory, including the majority vote, the synthetic test results, and any later
+leave-one-family-out ablation.
+
+**How it works** (`aliciadata_vision.training.degradation`, `aliciadata_vision.training.inputs`):
+
+- **Training batches only.** Degradation is applied on the training device to each batch
+  of training images. It also applies to the BatchNorm recalibration batches, so the
+  running statistics describe the images the network is trained on. Validation batches
+  are never degraded, so on and off select checkpoints in the same way. The test split and
+  the photos are evaluated with the unchanged shared preprocessing (section 6).
+- **Where in the pipeline.** Degradation runs on the preprocessed grayscale 224 × 224 image
+  (0 = ink, 1 = paper), after resize and padding and before the copy to 3 channels and the
+  ImageNet normalization. For the photos, any contrast step comes after their real
+  degradation, so degradation requires `contrast: none` (the default; checked).
+- **Families, in this order** (`configs/augment/photo_degradation.yaml`; each can be
+  switched off for ablations; p = per-image probability):
+
+| Family | What it imitates | Implementation | p |
+|---|---|---|---|
+| `bleed_through` | Reverse page showing through thin paper: mirrored, blurred, faint | Another image of the batch (never the image itself, never chosen by label) | 0.2 |
+| `distractor_text` | Captions and figure numbers near the diagram | Random strings in the renderer's fonts, in the top or bottom 15% | 0.3 |
+| `perspective` | Page not parallel to the camera | Kornia `RandomPerspective`; uncovered border filled with paper | 0.5 |
+| `paper` | Grey paper and grey ink after photography; paper texture | Ink → 0–0.3, paper → 0.7–1.0, smooth multiplicative texture | 0.8 |
+| `lighting` | One-sided room light | Linear fall-off of up to 30% in a random direction | 0.5 |
+| `shadow` | Shadows of hand, phone, or page curvature | Kornia `RandomPlasmaShadow` | 0.2 |
+| `blur` | Defocus and hand shake | Kornia `RandomGaussianBlur`, sigma 0.2–1.2 px | 0.5 |
+| `noise` | Sensor noise | Gaussian, standard deviation 0–0.03 | 0.5 |
+| `jpeg` | The camera's JPEG coding | Kornia `RandomJPEG`, quality 50–95 | 0.5 |
+
+- **Not imitated: halftone screens.** Line art in textbooks is printed in solid ink;
+  halftone screens apply to continuous-tone images.
+- **Bleed-through donors.** A donor of the same class would tie faint rings to the
+  positive class, and an image's own mirrored ghost would repeat its own ring. Both would
+  be shortcuts, so donors follow a random cycle through the batch (a derangement).
+- **Randomness:** torch's default generators (Kornia's too), seeded per run. A seed
+  reproduces a run on CPU; on CUDA, some kernels are not bitwise deterministic.
+
+**How the settings were chosen (and the caveat).** Each range comes from the physics of
+printing and photographing a page, given per family in the config file, not from
+photo-set results. There is no "look but don't score" photo subset, because every photo had
+already been evaluated. **Caveat to report with the results:** the photo diagnostics
+(section 9) had already shown a grey-level shift, which made the paper, lighting, and shadow
+families the obvious ones to include. Their ranges are physical, but the decision to
+include them was made after seeing photo statistics.
+
+**Image cache (`training.cache_images`).** During stage D2 the GPU was underused (spiky
+utilization), most likely because the CPU decoded and resized every image in every epoch
+(inferred from the code, not profiled). With the cache, every
+training and validation image is prepared once (EXIF orientation, grayscale, contrast,
+resize, pad), held in memory as uint8 (about 50 KB per image, about 0.5 GB for `chebi_v2`),
+and finished on the device. Without degradation, the network input equals the standard
+path's to within 1e-6 (unit test), so cached and uncached runs agree up to floating-point
+rounding. DataLoader workers are used only for the caching pass.
+
+**Results (2026-12-06, from the human's runs).** Sources:
+`output/evaluation/resnet18_full_mixed_degrade/` (`primary.json`, `seed_summary.csv`,
+`gap.csv`, `vote/`) and, for degradation off, `output/evaluation/resnet18_full_mixed/`.
+
+**Primary comparison (pre-declared).** Photo balanced accuracy, mean over seeds 0–4:
+
+| | Degradation off | Degradation on |
+|---|---|---|
+| Mean ± SD over seeds | 0.720 ± 0.134 | 0.873 ± 0.011 |
+| Per seed (0–4) | 0.770, 0.616, 0.558, 0.894, 0.760 | 0.881, 0.869, 0.886, 0.861, 0.866 |
+
+Difference (on − off) **+0.153, 95% CI 0.130 to 0.176**, paired bootstrap over the 396
+photos: none of 2,000 resamples was at or below zero (p < 0.0005). The reference values are
+the stage D2 checkpoints, re-scored by this evaluation, and they match the D2 results
+(section 9).
+
+**Exploratory results:**
+
+| | Off | On |
+|---|---|---|
+| Synthetic test BA, seed mean ± SD | 0.965 ± 0.004 | 0.971 ± 0.002 |
+| Photo ROC-AUC, seed mean ± SD | 0.857 ± 0.070 | 0.963 ± 0.014 |
+| Synthetic-to-real gap, seed mean | 0.245 | 0.098 (per seed 0.083–0.109) |
+| Vote: photo BA (95% CI) | 0.801 (0.766–0.834) | 0.891 (0.863–0.921) |
+| Vote: photo ROC-AUC (95% CI) | 0.918 (0.892–0.942) | 0.973 (0.955–0.989) |
+| Vote: false positives / false negatives | 74 / 5 | 35 / 8 |
+| Vote: gap (95% CI) | 0.171 (0.135–0.206) | 0.087 (0.058–0.118) |
+| Vote: unanimous photos / of which wrong | 149 / 9 | 301 / 11 |
+
+What the results show:
+
+- **Degradation raised photo balanced accuracy for every seed.** Without it, seeds ranged
+  from 0.558 to 0.894; with it, from 0.861 to 0.886. The seed-to-seed spread fell about
+  twelvefold (SD 0.134 → 0.011). Which seed was used no longer decides the photo result.
+- **Synthetic test performance did not drop** (0.965 → 0.971). So the gap narrowed because
+  the photo results improved, not because the test results fell.
+- **Ranking improved as well as decisions** (seed-mean ROC-AUC 0.857 → 0.963). The model is
+  better at telling the classes apart, not just shifted across the threshold.
+- **False positives halved** in the vote (74 → 35), while false negatives rose slightly
+  (5 → 8). The remaining errors still lean toward calling non-benzene photos "benzene
+  ring"; the contact sheets in `vote/contact_sheets/` show them.
+- **The seeds agree far more:** 301 of 396 photos got a unanimous vote, up from 149.
+- **Vote vs single seeds** (exploratory, Holm-adjusted): the vote's photo BA is 0.005–0.030
+  above each seed. Only the difference with seed 3 has an uncorrected 95% CI excluding
+  zero, and none is significant after Holm adjustment. As in stage E, an ensemble against
+  a single model is not a like-for-like comparison.
+
+Limitations of this result:
+
+- **The families were not ablated.** All nine were switched on together, so this does not
+  show which ones help. Leave-one-family-out runs would be separate, exploratory
+  experiments, each costing 5 more seeds.
+- **The choice of the grey-level families was not blind** (the caveat above): the photo
+  diagnostics had already shown a grey-level shift.
+- **One photo set.** All 396 photos come from two companion volumes of one textbook
+  (McMurry's *Organic Chemistry*, 6th edition, and its study guide, both 2003). The improvement may not carry over to other books, print
+  processes, or cameras. With no per-photo source information, this cannot be checked
+  within the set.
+- **One network and regime.** Only ResNet-18 full fine-tuning was trained with
+  degradation. Whether it helps the frozen, partial, or from-scratch regimes is untested.
+- **Selection of the base regime used the photos.** Full fine-tuning was chosen as the base
+  for F1 after its photo results were known (section 10). The primary comparison is still
+  paired and pre-declared, but the regime choice was not blind.
 
 ---
 
@@ -1023,7 +1157,7 @@ Outputs (`output/evaluation/<experiment name>/`):
 | File | Content |
 |---|---|
 | `predictions_test.csv` | one row per model and test image: probability, prediction, correctness, and the slice columns (`aromatic_style`, `has_aromatic_ring`, ring/non-ring heteroatoms, `heavy_atoms`) for later slicing |
-| `predictions_photos.csv` | one row per model and photo: `run_id`, `model`, `image_id`, `file_path`, true label, class name, probability, prediction, correctness (the input to the human review, section 10) |
+| `predictions_photos.csv` | one row per model and photo: `run_id`, `model`, `image_id`, `file_path`, true label, class name, probability, prediction, correctness (the input to the majority vote and error review, section 10) |
 | `metrics.csv` | one row per model, dataset and slice |
 | `comparisons.csv` | pairwise tests, raw and Holm-adjusted |
 | `calibration.csv` | reliability-diagram rows (bin, count, mean confidence, accuracy) |
@@ -1428,42 +1562,155 @@ conditions were suggested by photo statistics, and the write-up must say so.
 
 ---
 
-## 10. Human review of photo classifications (planned)
+## 10. Photo ground truth and error review
 
-Photo-set evaluation writes, into the run directory:
+**Ground truth: the class folders (decided 2026-12-06).** Each photo's label is the class
+folder it sits in (`0_non_benzene_ring/` or `1_benzene_ring/`, section 5). The human sorted
+the photos into these folders, using the label definition of section 3, before any model was
+trained. That sort is therefore an independent judgment, made blind to every model's output,
+and it is the only label the photos need. There is **no manual labelling step**: no review
+web page, no blinding option, and no second per-photo judgment. Evaluation compares every
+prediction with the folder label automatically. No code changes a label. If the models
+consistently disagree with a photo's folder label, the photo is listed among the errors, and
+the human decides what, if anything, to do about it.
 
-- a per-image predictions table (`image_id`, `file_path`, true label, predicted label,
-  probability, model/run ID);
-- an attribution overlay per photo;
-- a browsable review sheet grouping images into true positives, true negatives, false
-  positives, and false negatives, with the predicted probability beside each image. A
-  **blinding** option hides predictions so the reviewer can record a judgment first.
+(This replaces an earlier plan, decided 2026-12-04, for a browsable review sheet with a
+blinding option and a `your_label_judgment` column in the review file.)
 
-The reviewer records notes (for example error categories such as "caption text", "unusual
-depiction", "label ambiguous", "poor photo quality") in a separate review file they own.
-Analysis code may read that file to count errors by category, but never changes labels.
+### Majority vote over seeds (stage E)
 
-**Review file (decided 2026-12-04).**
+`aliciadata_vision.evaluation.majority_vote` combines the seeds of one evaluated CNN
+experiment. It reads `output/evaluation/<experiment>/predictions_*.csv` and chooses nothing:
+no model, threshold, or seed is selected, and the photos are used for scoring only.
 
-- **Location:** `reviews/<run id>.csv` at the repository root, one file per reviewed run.
-  The run ID is the same one as in the predictions table. The folder is outside `output/`
-  because review files are written by hand, while `output/` holds only generated files. No
-  code creates or edits these files. The reviewer creates the folder and the files.
-- **Format:** CSV, UTF-8, one row per reviewed photo, with these columns:
+| Quantity | Definition | Used for |
+|---|---|---|
+| `votes` | number of seeds predicting class 1 (probability ≥ 0.5) | |
+| `vote` | 1 if `votes` is more than half of the seeds; the number of seeds must be odd, so there are no ties | balanced accuracy, accuracy, F1, MCC, confusion counts |
+| `mean_logit` | mean raw logit over the seeds | ROC-AUC, PR-AUC (`votes` takes only *n* + 1 values, too coarse to rank) |
+| `ensemble_probability` | sigmoid of `mean_logit` | shown on the contact sheets only |
+| `unanimous` | all seeds agree | counting confident errors |
+| `outcome` | `TP`, `TN`, `FP`, or `FN` against the folder label | contact sheets, error counts |
 
-  | Column | Content |
-  |---|---|
-  | `image_id` | the photo's ID, exactly as in the predictions table |
-  | `your_label_judgment` | the reviewer's own reading of the diagram: `1` (benzene ring), `0` (no benzene ring) or `unsure`. With blinding on, it is recorded before the model's answer is shown |
-  | `error_category` | empty if the model was right. Otherwise one of `caption_text`, `unusual_depiction`, `label_ambiguous`, `poor_photo_quality`, `other` |
-  | `notes` | free text |
+Confidence intervals are 95% bootstraps, resampling molecules on the test split and single
+photos on the photo set (as in section 9). The vote is compared on the same images with
+every other model in the evaluation: each seed, and the baselines if they were evaluated
+alongside. The comparisons use an exact McNemar test and a paired bootstrap of the
+balanced-accuracy difference, Holm-adjusted per dataset. They are exploratory. The
+synthetic-to-real gap is reported for the vote as well. The vote's photo result is appended
+to `output/evaluation/photo_evaluations.csv` with every other photo evaluation.
 
-- **How it is used:** analysis code reads the file to count errors by category and to
-  compare the reviewer's judgment with the folder label. It never writes to the file and
-  never changes a photo's label. Where the judgment and the folder label disagree, that
-  is reported as such, and the reviewer decides what to do about it.
-- **Version control:** the files contain IDs and notes, not images. Whether to commit them
-  is the human's choice.
+**Which experiments.** The human chose ResNet-18 full fine-tuning for the vote and the error
+review. That regime was named after its photo results had been seen, so choosing it is a
+choice made with the test set in view. The rule "highest mean synthetic validation balanced
+accuracy" also picks it, but only narrowly (0.968 ± 0.003 vs 0.965 ± 0.003 for scratch,
+section 7). To keep the ensemble result from being cherry-picked, compute the vote for all
+four ResNet-18 regimes and report every one. The contact sheets and error analysis are
+inspected for full fine-tuning. The vote was run for all four regimes (2026-12-06); every
+result is below.
+
+### Majority-vote results (ResNet-18, 2026-12-06)
+
+From the human's runs (`output/evaluation/resnet18_<regime>_mixed/vote/`). Five seeds per
+regime, the same 1,680 test images and 396 photos as in section 9, 2,000 bootstrap
+resamples. All exploratory: no primary comparison was declared for these experiments.
+
+| Regime | Test BA | Photo BA (95% CI) | Photo ROC-AUC (95% CI) | Photo FP / FN | Gap (95% CI) | Photo BA, single-seed mean ± SD (section 9) |
+|---|---|---|---|---|---|---|
+| (a) frozen + head | 0.713 | 0.553 (0.529–0.579) | 0.710 (0.661–0.759) | 173 / 4 | 0.160 (0.125–0.194) | 0.552 |
+| (b) partial (`layer4`) | 0.885 | 0.697 (0.661–0.734) | 0.854 (0.818–0.891) | 114 / 6 | 0.188 (0.147–0.228) | 0.684 ± 0.030 |
+| (c) full | 0.971 | 0.801 (0.766–0.834) | 0.918 (0.892–0.942) | 74 / 5 | 0.171 (0.135–0.206) | 0.720 ± 0.134 |
+| (d) scratch | 0.970 | 0.518 (0.495–0.541) | 0.608 (0.555–0.660) | 9 / 182 | 0.453 (0.426–0.478) | 0.504 |
+
+BA = balanced accuracy (from the vote); ROC-AUC from the mean logit. Gap = test BA minus
+photo BA.
+
+Seed agreement on the photos (all five seeds give the same answer):
+
+| Regime | Unanimous photos | Of which wrong |
+|---|---|---|
+| (a) frozen + head | 373 | 168 |
+| (b) partial | 293 | 79 |
+| (c) full | 149 | 9 |
+| (d) scratch | 0 | 0 |
+
+Vote vs each seed on the photos (paired bootstrap of the BA difference, Holm-adjusted over
+the nine comparisons of each regime: five seeds and four baselines):
+
+- **(c) full:** the vote is better than seed 1 (+0.184, 95% CI 0.148–0.220) and seed 2
+  (+0.242, 0.208–0.279), and **worse than seed 3** (−0.093, −0.125 to −0.063; Holm
+  p < 0.001). Against seeds 0 and 4 the differences (+0.030, +0.040) are not significant
+  after correction (Holm p = 0.118). The vote does not reach the best seed (0.894); it
+  removes the worst ones.
+- **(b) partial:** better than seed 0 (+0.056, 0.027–0.085; Holm p < 0.001). Against
+  seed 2 (+0.030, 0.005–0.056) the difference is not significant after correction (Holm
+  p = 0.052); no significant difference from seeds 1, 3, 4.
+- **(a) frozen:** within ±0.023 of every seed; only seed 3 differs before correction
+  (Holm p = 0.054).
+- **(d) scratch:** no photo is unanimous. The seeds split into two that call nearly every
+  photo positive (seeds 0 and 3) and three that call nearly every photo negative, so the
+  vote equals the negative-leaning majority: identical to seed 4, and within ±0.018 of every
+  seed (none significant).
+
+Vote vs the strongest classical baseline (gradient boosting on HOG) on the photos: (c)
++0.245 (0.192–0.300), (b) +0.141 (0.088–0.192), (a) −0.003 (−0.052 to 0.045), (d) −0.038
+(−0.085 to 0.009). (c) and (b) are significant after Holm correction; (a) and (d) are not.
+
+What these results support:
+
+- **Voting helps most where the seeds disagree.** Full fine-tuning had the largest seed
+  spread on the photos; its vote is 0.08 above the single-seed mean and its photo ROC-AUC
+  from the mean logit (0.918) is above the single-seed mean (0.857, section 9). It is still a 5-model ensemble, not a single model: it costs five times the
+  inference, and the comparison with single models is not like for like.
+- **The pretrained regimes' errors are almost all false positives** (74–173 FP vs 4–6 FN):
+  non-benzene photos called "benzene ring". The ranking is much better than the decisions
+  (ROC-AUC 0.918 vs BA 0.801 for full), consistent with the logit shift on photos seen in
+  section 9. Fixing the threshold on photos would be selection on the test set; a shift
+  must be addressed on synthetic data (stage F), not by tuning here.
+- **The vote does not rescue scratch training.** Its seeds saturate the photos to
+  arbitrary sides (section 9), and the vote inherits whichever side has the majority.
+- **The synthetic-to-real gap stays at 0.16–0.19 for every pretrained regime**, vote or no
+  vote, against 0.45 for scratch.
+- **Caveat on the choice of regime.** Full fine-tuning was chosen for the error review after
+  its photo results had been seen (see "Which experiments" above). The contact sheets of its
+  74 false positives and 5 false negatives are the input to the error review; error
+  categories, if the human records them, will be added here.
+
+### Contact sheets
+
+Static PNG grids in `vote/contact_sheets/`, one set per outcome (`FP_01.png`, `FN_01.png`,
+`TP_01.png`, `TN_01.png`, ...; 48 photos per page). Each photo is shown as stored (EXIF
+orientation fixed, grayscale, no contrast stretch), with its file name, vote count, and
+ensemble probability. The header names the experiment, the outcome, and the textbook
+sources. Selection rule, fixed in advance (CLAUDE.md, section 8):
+
+- `FP` and `FN`: every photo, most confident first (FP by descending `mean_logit`, FN by
+  ascending).
+- `TP` and `TN`: a seeded random sample of at most 48 photos (`--sample-correct`; seed = the
+  experiment's first seed), sorted the same way.
+
+They are for looking at the errors, not for labelling. Attribution overlays (stage F) will be
+added to them.
+
+### Optional error categories
+
+If the human wants to record *why* photos were misclassified, they write
+`reviews/<experiment>_vote.csv` at the repository root. The folder is outside `output/`
+because the file is written by hand, while `output/` holds only generated files. No code
+creates or edits it.
+
+| Column | Content |
+|---|---|
+| `image_id` | the photo's ID, exactly as in `votes_photos.csv` |
+| `error_category` | empty, or one of `caption_text`, `unusual_depiction`, `label_ambiguous`, `poor_photo_quality`, `other` |
+| `notes` | free text (not analysed) |
+
+Only the photos the human wants to annotate need a row. When the file exists, the vote
+script validates it (fails on unknown IDs, duplicates, or categories) and writes
+`review_counts.csv`: the number of photos per outcome and category, with unannotated photos
+counted as `(none recorded)`. The file carries no label column, and nothing in it changes a
+label. Error analysis is reported by outcome and category with counts, never with
+hand-picked examples. Whether to commit the review files is the human's choice.
 
 ---
 
@@ -1475,9 +1722,15 @@ Experiments are defined by YAML files validated by Pydantic models:
 configs/
 ├── data/         # molecule source, SMARTS query, data version, split strategy, rendering
 ├── model/        # architecture, pretrained weights, frozen/partial/full fine-tuning
-└── experiment/   # combines data + model + optimizer, schedule, augmentation, seeds,
-                  # evaluation suite, primary comparison and metric
+├── preprocess/   # shared preprocessing (section 6)
+├── augment/      # training-time degradation families (stage F1, section 8)
+├── photos/       # the textbook-photo set: class folders, extensions, sources
+└── experiment/   # combines data + model + optimizer, schedule, degradation, seeds,
+                  # image cache, primary comparison and metric
 ```
+
+A primary comparison names either one classical `baseline` or a `reference_experiment` (a
+CNN experiment config whose seed-averaged metric is the reference, e.g. degradation off).
 
 A config fully determines a run. Defaults live in the schemas, not scattered in code.
 
@@ -1508,27 +1761,37 @@ output/
 │   └── models/<baseline>.pkl
 ├── runs/<experiment>/seed_<seed>/   # one CNN run (stage D)
 │   ├── config.resolved.yaml         # experiment, network, preprocessing, data configs
+│   │                                #   (+ degradation config, stage F1)
 │   ├── environment.json             # Python and packages, device, git commit, seed
 │   ├── metrics.csv                  # one row per epoch
 │   ├── val_predictions.csv          # best epoch, per image
-│   ├── summary.json                 # best epoch and score, image counts, data hash
+│   ├── summary.json                 # best epoch and score, image counts, data hash,
+│   │                                #   degradation name and families, cache_images
 │   └── checkpoints/best.pt, last.pt
 └── evaluation/
     ├── photo_evaluations.csv        # append-only log of every photo evaluation
     └── <experiment>/                # test-split and photo evaluation (section 9)
         ├── predictions_test.csv, predictions_photos.csv
         ├── metrics.csv, comparisons.csv, calibration.csv, gap.csv
-        ├── seed_summary.csv, primary.json   # CNN experiments only
+        ├── seed_summary.csv, primary.json   # CNN experiments only; primary.json names
+        │                                    #   its reference (baseline or experiment)
         ├── photo_index.csv
         ├── summary.json
-        └── diagnostics/             # photo diagnostic, CNN experiments (section 9)
-            ├── image_stats.csv, group_summary.csv
-            ├── correlations.csv, coverage.csv
-            └── summary.json
+        ├── diagnostics/             # photo diagnostic, CNN experiments (section 9)
+        │   ├── image_stats.csv, group_summary.csv
+        │   ├── correlations.csv, coverage.csv
+        │   └── summary.json
+        └── vote/                    # majority vote over seeds, CNN experiments (section 10)
+            ├── votes_test.csv, votes_photos.csv
+            ├── metrics.csv, comparisons.csv, gap.csv
+            ├── review_counts.csv    # only if reviews/<experiment>_vote.csv exists
+            ├── summary.json
+            └── contact_sheets/FP_01.png, FN_01.png, TP_01.png, TN_01.png, ...
 ```
 
-Attribution overlays and the review sheet (stages E and F) will be added under
-`evaluation/<experiment>/`.
+The human's optional error-category files live outside `output/`, in `reviews/` at the
+repository root (section 10). Attribution overlays (stage F) will be added to the contact
+sheets.
 
 ---
 
@@ -1558,7 +1821,7 @@ Attribution overlays and the review sheet (stages E and F) will be added under
   measured only on synthetic images.
 - **Photo confounds cannot be measured statistically.** Captions, crop, shadows, viewing
   angle, focus, and residual paper tone are not recorded per photo. They are examined only
-  through attribution overlays and the human review. All photos come from one textbook and
+  through attribution overlays and the contact sheets of errors. All photos come from one textbook and
   its solutions manual (both 2003) and were taken with one camera. Book and era therefore
   cannot differ by class, but results describe that book's style. The photos were made
   grayscale and contrast-adjusted, which removes colour cast. Shadows and angles vary on
