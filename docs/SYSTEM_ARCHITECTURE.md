@@ -1623,6 +1623,9 @@ seed's network and the same architecture with every weight re-initialized at ran
 - **Grouping:** contact sheets per stage E vote outcome, with photos selected by the stage
   E rule (all errors; a seeded sample of 48 correct photos per class).
 - **`edge_mass`:** recorded per photo, to see whether errors lean on captions or page edges.
+  `summary_photos.csv` gives its mean and median per experiment and vote outcome (TP, FP,
+  FN, TN, all), with empty maps counted and left out. It is descriptive: the stage E vote
+  outcome is itself a result, so this table is exploratory.
 
 **Example rule (synthetic).** 48 test positives, a seeded random sample, the same images
 for both experiments, with the ring polygons outlined.
@@ -1690,6 +1693,32 @@ categories recorded by the human.
   A few peaks sit on caption text.
 - **False positives without degradation (74):** the maps are broader, and often spread
   over text bands or the top of the photo.
+- **Photo `edge_mass` by vote outcome** (`summary_photos.csv`, re-run 2026-12-06):
+
+  | Outcome | Off: n | Off: mean (median) | On: n | On: mean (median) |
+  |---|---|---|---|---|
+  | TP | 193 | 0.38 (0.40) | 190 | 0.28 (0.28) |
+  | FP | 74 | 0.48 (0.47) | 35 | 0.40 (0.40) |
+  | FN | 5 | 0.55 (0.56) | 8 | 0.31 (0.32) |
+  | TN | 124 | 0.61 (0.61) | 163 | 0.59 (0.59) |
+  | All | 396 | 0.47 (0.47) | 396 | 0.41 (0.38) |
+
+  - **Chance level:** the border band covers 0.515 of the image.
+  - **Empty maps:** none without degradation. With degradation, 11: 10 TN and 1 FN.
+  - **Paired comparison:** only the "All" row covers the same photos in both experiments.
+    The outcome rows hold different photos per experiment, so read them as descriptions,
+    not paired comparisons. No test was run on this table.
+  - **Photos called benzene (TP, FP):** with degradation, the evidence for "benzene" sits
+    further from the border. TP moves well below chance (0.38 → 0.28). FP moves from close
+    to chance to below it (0.48 → 0.40), which matches the sheets: the FP peaks sit on
+    interior labels or rings, not on captions.
+  - **FN:** without degradation the maps lean to the border (0.55). With degradation they
+    are central (0.31), which fits close-ups where the ring fills the frame. Both cells are
+    tiny (5 and 8 photos).
+  - **TN:** high in both experiments (about 0.6). The map explains the benzene output, so
+    for a photo called negative it shows where the weak positive evidence lies, not what
+    drove the "no" decision. TN `edge_mass` is therefore not a sign of a border shortcut.
+  - **Reproducibility:** the re-run reproduced `primary.json` and `sanity.csv` exactly.
 - **False negatives with degradation (8):**
   - Mostly close-up crops where the ring fills the frame. That is larger than any ring in
     the synthetic images, so scale is a likely cause.
@@ -1937,6 +1966,7 @@ output/
     ├── scores_test.csv              # per experiment, seed, test positive: scores
     ├── summary.csv                  # mean scores per seed and seed mean, per slice
     ├── scores_photos.csv            # per experiment and photo: edge_mass, peak, outcome
+    ├── summary_photos.csv           # photo edge_mass per experiment and vote outcome
     ├── sanity.csv                   # model-parameter randomization check
     ├── primary.json, summary.json
     └── contact_sheets/<experiment>/test_positives_01.png, photos_FP_01.png, ...

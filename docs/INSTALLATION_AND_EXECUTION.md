@@ -576,6 +576,7 @@ This writes `output/attribution/gradcam_full_degradation/`:
 - ring-localization scores on the synthetic test positives;
 - the pre-declared primary comparison (`primary.json`);
 - the randomization sanity check;
+- photo `edge_mass` per vote outcome (`summary_photos.csv`);
 - contact sheets with Grad-CAM overlays, for test positives and for photos per vote outcome.
 
 <!-- TODO: list the remaining experiment configs (learning curves, robustness) once they exist. -->

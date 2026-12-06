@@ -856,6 +856,7 @@ def run(
     - ``summary.csv``: mean scores per experiment and seed (and ``seed_mean``), overall and
       per ``aromatic_style`` and per correct/incorrect prediction;
     - ``scores_photos.csv``: per experiment and photo, seed-mean ``edge_mass`` and peak;
+    - ``summary_photos.csv``: photo ``edge_mass`` per experiment and vote outcome;
     - ``sanity.csv``: the randomization check per experiment;
     - ``primary.json``: the pre-declared comparison, if any;
     - ``summary.json``: settings, image counts, provenance;
@@ -974,6 +975,8 @@ def run(
     summary_table.to_csv(out_dir / "summary.csv", index=False)
     photos_all = pd.concat(photo_frames, ignore_index=True)
     photos_all.to_csv(out_dir / "scores_photos.csv", index=False)
+    photo_table_summary = photo_summary(photos_all, float(border.mean()))
+    photo_table_summary.to_csv(out_dir / "summary_photos.csv", index=False)
     pd.DataFrame(sanity_rows).to_csv(out_dir / "sanity.csv", index=False)
 
     primary_result: dict[str, Any] | None = None
@@ -1029,6 +1032,7 @@ def run(
         "metadata_sha256": data.metadata_sha256,
         "primary_comparison": primary_result,
         "sanity": sanity_rows,
+        "photo_edge_mass": photo_table_summary.to_dict(orient="records"),
         "contact_sheets": [str(p.relative_to(out_dir)) for p in sheets],
         "config": config.model_dump(mode="json"),
         "environment": environment_summary(),
@@ -1038,6 +1042,42 @@ def run(
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     logger.info("Wrote %s", out_dir)
     return summary
+
+
+def photo_summary(photos: pd.DataFrame, band_area: float) -> pd.DataFrame:
+    """Seed-mean photo ``edge_mass`` per experiment and stage E vote outcome.
+
+    Args:
+        photos: One row per experiment and photo, with ``experiment``, ``outcome``,
+            ``edge_mass`` (NaN for an empty map), and ``cam_empty``.
+        band_area: Share of the image in the border band (the chance level of ``edge_mass``).
+
+    Returns:
+        Columns ``experiment``, ``outcome`` (each of ``OUTCOMES`` present, then ``all``),
+        ``n``, ``n_cam_empty``, ``edge_mass_mean``, ``edge_mass_median``, ``band_area``.
+        Empty maps are counted and left out of the mean and median.
+    """
+    rows: list[dict[str, Any]] = []
+    for experiment, group in photos.groupby("experiment", sort=False):
+        parts = [(o, group[group["outcome"] == o]) for o in OUTCOMES]
+        parts.append(("all", group))
+        for outcome, part in parts:
+            if part.empty:
+                continue
+            values = part["edge_mass"].to_numpy(dtype=np.float64)
+            finite = values[~np.isnan(values)]
+            rows.append(
+                {
+                    "experiment": experiment,
+                    "outcome": outcome,
+                    "n": len(part),
+                    "n_cam_empty": int(part["cam_empty"].astype(bool).sum()),
+                    "edge_mass_mean": float(finite.mean()) if finite.size else float("nan"),
+                    "edge_mass_median": float(np.median(finite)) if finite.size else np.nan,
+                    "band_area": band_area,
+                }
+            )
+    return pd.DataFrame(rows)
 
 
 def _summary_table(scores: pd.DataFrame) -> pd.DataFrame:

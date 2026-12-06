@@ -28,6 +28,7 @@ from aliciadata_vision.evaluation.attribution import (
     gradcam_layer,
     load_attribution_config,
     localization_scores,
+    photo_summary,
     scale_to_unit,
     seed_mean_scores,
     spearman,
@@ -200,6 +201,32 @@ def test_seed_mean_scores() -> None:
     assert np.isnan(means["ring_mass"].tolist()[1])
     assert means["cam_empty"].tolist() == [False, True, False, False]
     assert means["ring_area"].tolist() == [0.25] * 4
+
+
+def test_photo_summary_by_outcome() -> None:
+    photos = pd.DataFrame(
+        {
+            "experiment": ["a"] * 4 + ["b"] * 2,
+            "outcome": ["TP", "TP", "FP", "FP", "TN", "FN"],
+            "edge_mass": [0.2, 0.4, 0.6, np.nan, 0.1, 0.9],
+            "cam_empty": [False, False, False, True, False, False],
+        }
+    )
+    table = photo_summary(photos, band_area=0.5).set_index(["experiment", "outcome"])
+    assert list(table.index) == [  # majority_vote.OUTCOMES order: FP, FN, TP, TN
+        ("a", "FP"),
+        ("a", "TP"),
+        ("a", "all"),
+        ("b", "FN"),
+        ("b", "TN"),
+        ("b", "all"),
+    ]
+    assert table.loc[("a", "TP"), "edge_mass_mean"] == pytest.approx(0.3)
+    fp = table.loc[("a", "FP")]
+    assert (fp["n"], fp["n_cam_empty"]) == (2, 1)
+    assert fp["edge_mass_mean"] == pytest.approx(0.6)  # the empty map is left out
+    assert table.loc[("a", "all"), "edge_mass_median"] == pytest.approx(0.4)
+    assert (table["band_area"] == 0.5).all()
 
 
 def test_compare_scores() -> None:
@@ -416,6 +443,13 @@ def test_run_end_to_end(tmp_path: Path) -> None:
     photos = pd.read_csv(result / "scores_photos.csv")
     assert len(photos) == 2 * 6
     assert set(photos["outcome"]) <= {"TP", "TN", "FP", "FN"}
+
+    photo_table = pd.read_csv(result / "summary_photos.csv")
+    totals = photo_table[photo_table["outcome"] == "all"].set_index("experiment")["n"]
+    assert totals.to_dict() == {"off": 6, "on": 6}
+    per_outcome = photo_table[photo_table["outcome"] != "all"].groupby("experiment")["n"].sum()
+    assert per_outcome.to_dict() == {"off": 6, "on": 6}
+    assert len(summary["photo_edge_mass"]) == len(photo_table)
 
     sanity = pd.read_csv(result / "sanity.csv")
     assert list(sanity["experiment"]) == ["off", "on"]
