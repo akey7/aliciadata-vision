@@ -2334,6 +2334,7 @@ configs/
 ├── attribution/  # Grad-CAM runs (stage F3)
 ├── robustness/   # test-time corruptions and severities (stage F2)
 ├── learning_curve/  # regimes, their points, primary comparison (stage F4)
+├── figures/      # blog-post figures: which outputs to draw and their labels
 └── experiment/   # combines data + model + optimizer, schedule, degradation, seeds,
     │             # image cache, primary comparison and metric
     └── learning_curve/  # one experiment per regime and training-set size (stage F4)
@@ -2430,6 +2431,15 @@ Runs trained with the stage F4 settings also record `optimizer_steps` per epoch 
 The human's optional error-category files live outside `output/`, in `reviews/` at the
 repository root (section 10). Grad-CAM overlays of the same photo selection are in
 `attribution/<run>/contact_sheets/` (stage F3).
+
+**Blog-post figures** are the one generated output that lives outside `output/`. They are
+written to `figures_and_tables/`, which is committed so that readers can see the figures
+next to the code. `aliciadata_vision.evaluation.blog_figures` (config
+`configs/figures/blog.yaml`) reads the folders above and writes `fig01_*.png` to
+`fig09_*.png`, plus `FIGURES.md`, which lists each figure's source files. The folder also
+holds `RESULTS_TABLE.md`, which the human keeps by hand. Synthetic examples are drawn at
+random with a fixed seed from the training split, not picked by hand. No figure shows a
+textbook photograph.
 
 ---
 

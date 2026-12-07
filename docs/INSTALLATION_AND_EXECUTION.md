@@ -657,6 +657,30 @@ Cost: 75 training runs (15 configs x 5 seeds). With the per-epoch step floor, ea
 about as much as a full-data run of its regime. The summary step refuses to replace earlier
 results unless you add `--overwrite`.
 
+### Figures for the blog post
+
+The script `src/aliciadata_vision/evaluation/blog_figures.py` draws the figures for the
+"Methods and Results" post from results that already exist. It trains and scores nothing;
+it reads `output/` and a few synthetic renders under `data/`. It needs the outputs of every
+stage above: the evaluations, majority votes, learning curves, Grad-CAM, and robustness.
+It writes to `figures_and_tables/`, the folder that is committed to the repository, not to
+`output/`. The labels, the experiments drawn, and the random seed for the examples are set
+in `configs/figures/blog.yaml`.
+
+```bash
+uv run python -m aliciadata_vision.evaluation.blog_figures --config configs/figures/blog.yaml
+```
+
+This writes `fig01_*.png` to `fig09_*.png` and `FIGURES.md`. `FIGURES.md` lists each
+figure, what it shows, and the files it was drawn from. No figure shows a textbook
+photograph. The photo results appear only as numbers, because publishing the photos is a
+copyright decision. Figure 2 runs the stage F1 degradation on the CPU, so the `kornia`
+dependency of training is needed.
+
+Existing figures are not replaced unless you add `--overwrite`. To redraw some figures
+only, add, for example, `--only gap learning_curves`. `FIGURES.md` is rewritten only when
+every figure is drawn.
+
 ### Outputs
 
 Each run directory will contain the resolved config, an environment summary (Python, torch,
