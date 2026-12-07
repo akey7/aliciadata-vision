@@ -37,10 +37,11 @@ on the synthetic test split by 0.154 balanced accuracy, averaged over six traini
 0.008 with the full set. Results for every stage, including the photographs, are in
 [docs/SYSTEM_ARCHITECTURE.md](docs/SYSTEM_ARCHITECTURE.md), section 9.
 
-Rigor measures include deduplicated, molecule-level splits; dummy, classical, and small-CNN
-baselines; multi-seed runs with confidence intervals and paired tests; and a photo set never
-used for model selection. The PyTorch code is managed with `uv`, driven by validated YAML
-configs, runs on CPU, CUDA, or Apple MPS, and is checked in CI with Ruff, mypy, and pytest.
+Rigor measures include deduplicated Bemis–Murcko scaffold splits; dummy, classical, and
+small-CNN baselines; multi-seed runs with confidence intervals and paired tests; and a photo
+set never used for model selection. The PyTorch code is managed with `uv`, driven by
+validated YAML configs, runs on CPU, CUDA, or Apple MPS, and is checked in CI with Ruff,
+mypy, and pytest.
 
 ## Quick start
 
