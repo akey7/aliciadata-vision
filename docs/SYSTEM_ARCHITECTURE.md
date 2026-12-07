@@ -850,6 +850,34 @@ Validation curves level off near their best, so picking the best epoch adds only
 sets.
 A subset includes every image of each molecule in it.
 
+Implemented in stage F4 (2026-12-06) by two optional experiment settings; both are unset
+in every earlier config, which then trains, and resolves its config, exactly as before:
+- `train_molecules_per_class: n` keeps the training molecules with `subset_rank < n` in
+  each class (after the `train_styles` filter), so every smaller subset is inside every
+  larger one. Validation is never subsampled. A class with fewer than `n` molecules is an
+  error.
+- `training.min_steps_per_epoch` makes each epoch at least that many optimizer steps, by
+  running whole passes over a small training set before validating. Without it, 50
+  molecules per class (200 images, 4 steps per pass) would get 240 steps in 60 epochs and
+  early stopping after 40 steps of patience, against about 3,000–6,500 steps in the full-data
+  runs. The learning-curve configs use 120, just below the 123 steps of one full-data pass
+  at batch size 64, so:
+  - the full-data point runs one pass per epoch and is the existing experiment, not
+    retrained;
+  - every smaller point gets 120–128 steps per epoch, so `max_epochs`, `min_epochs`, the
+    patience, and the cosine schedule (stepped after every pass, spanning `max_epochs x
+    passes`) mean about the same number of steps at every size.
+
+  Validation, BatchNorm recalibration, and checkpointing still happen once per epoch.
+  `metrics.csv` records the cumulative `optimizer_steps`; the run summary records the
+  passes per epoch, steps per pass, total steps, and the training molecules per label.
+
+What this choice controls, and what it does not: small subsets are not under-trained, but
+they are seen many more times (about 30 passes per epoch at 50 molecules per class), so
+they can overfit more. Early stopping on the full validation set is the guard. This is the
+usual fixed-step-budget design for learning curves; a fixed-epoch design would confound
+data size with training length.
+
 ### Depiction-style conditions (pre-declared, 2026-12-03)
 
 The default dataset has one Kekulé and one circle image of every molecule (section 4, step
@@ -1922,6 +1950,74 @@ pre-declared comparison keeps them, and excluding the kind changes little (above
 - **Single shifts:** each corruption is applied alone. Photos combine several effects at
   once.
 
+### Learning curves (stage F4, implemented 2026-12-06)
+
+**Question.** How much does ImageNet pretraining help as the training set shrinks? And how
+do the synthetic test score and the photo score, and the gap between them, change with
+training-set size?
+
+**Design** (training settings in section 8; summary in
+`aliciadata_vision.evaluation.learning_curves`; config
+`configs/learning_curve/resnet18_v1.yaml`):
+
+| Regime | Experiments | Full-data point |
+|---|---|---|
+| `pretrained_full` | `configs/experiment/learning_curve/resnet18_full_mixed_n*.yaml` | `resnet18_full_mixed` |
+| `scratch` | `configs/experiment/learning_curve/resnet18_scratch_mixed_n*.yaml` | `resnet18_scratch_mixed` |
+| `pretrained_full_degrade` | `configs/experiment/learning_curve/resnet18_full_mixed_degrade_n*.yaml` | `resnet18_full_mixed_degrade` |
+
+- **Sizes:** 50, 100, 250, 500, 1,000 molecules per class, plus the full set (about 1,960).
+  Two renders per molecule, so 200 to 7,840 training images.
+- **Everything else is the full-data experiment's:** network, learning rate, schedule,
+  early stopping, seeds 0–4, validation split. A test checks that each point differs from
+  its full-data experiment only in the subset, the step floor, and the image cache (a
+  speed-up that does not change the input).
+- **Evaluation:** each point is evaluated like any CNN experiment (stage C/D,
+  `evaluation.evaluate`): the full synthetic test split and the photos, every photo
+  evaluation logged. The photos are never used to choose anything.
+- **Summary:** the learning-curve module reads those predictions and the run summaries;
+  it trains and scores nothing. It checks that:
+  - every point was scored on the same test images and photos with the same labels;
+  - every regime has the same sizes;
+  - the points of a regime differ only in the allowed settings;
+  - the full-data point's one pass is at least the step floor of the other points.
+
+**Statistics.**
+- Per point and dataset: seed-mean balanced accuracy with a bootstrap 95% CI, seed SD,
+  and seed-mean ROC-AUC from the logits.
+- Bootstrap: molecules on the test split, single images on the photos. One set of
+  resamples per dataset is shared by every number, so differences between regimes and
+  between sizes are paired.
+- Synthetic-to-real gap per point: test minus photos, with a CI from independent
+  resamples of the two sets.
+
+**Primary comparison** (pre-declared 2026-12-06, before any learning-curve run): on the
+synthetic test split, seed-mean balanced accuracy of `pretrained_full` minus `scratch` at
+each size, averaged over the six sizes (each size weighs the same); paired bootstrap over
+test molecules; one test, no multiplicity correction. The test split rather than the
+photos, because the question is about data efficiency on the task the networks were
+trained for, and the test split's 840 molecules give much tighter intervals than 396
+photos.
+
+**Exploratory:** every photo result, the gap, the degradation regime, and the pairwise
+regime differences at each size (Holm-adjusted within each dataset).
+
+**Cost.** 15 new experiments x 5 seeds = 75 runs. With the step floor, each run costs
+about as much as a full-data run of the same regime, plus validation once per epoch.
+
+**Results.** <!-- TODO(human): insert results from output/learning_curves/resnet18_v1/ (primary.json, points.csv, gap.csv) after the runs. -->
+
+**Limitations.**
+- **One subset per size:** the nested subsets are one seeded draw (`subset_rank`); seeds
+  vary initialization and batch order, not which molecules are drawn. Variation between
+  draws is not measured, so the CIs describe test-set sampling for these subsets.
+- **Molecules, not images:** two renders per molecule throughout; "size" counts molecules.
+- **Repeated passes:** small subsets get the same steps from many more passes, so the
+  curves compare the same training budget, not the same number of passes.
+- **Full validation set:** checkpoint selection uses 840 validation molecules at every
+  size, more labelled data than a truly data-constrained project would have. This keeps
+  selection noise equal across sizes, as decided before the runs.
+
 ---
 
 ## 10. Photo ground truth and error review
@@ -2187,8 +2283,10 @@ configs/
 ├── photos/       # the textbook-photo set: class folders, extensions, sources
 ├── attribution/  # Grad-CAM runs (stage F3)
 ├── robustness/   # test-time corruptions and severities (stage F2)
+├── learning_curve/  # regimes, their points, primary comparison (stage F4)
 └── experiment/   # combines data + model + optimizer, schedule, degradation, seeds,
-                  # image cache, primary comparison and metric
+    │             # image cache, primary comparison and metric
+    └── learning_curve/  # one experiment per regime and training-set size (stage F4)
 ```
 
 A primary comparison names either one classical `baseline` or a `reference_experiment` (a
@@ -2266,7 +2364,18 @@ output/
     ├── primary.json, summary.json
     ├── logits.npz                   # every logit, labels, label-preservation masks
     └── examples/example_1.png, ...
+└── learning_curves/<run>/           # learning curves (stage F4, section 9)
+    ├── points.csv                   # per regime, size, dataset: seed mean, SD, CI
+    ├── gap.csv                      # synthetic-to-real gap per regime and size
+    ├── differences.csv              # regime pairs per size (exploratory, Holm)
+    ├── training.csv                 # per point and seed: steps, passes, best epoch
+    ├── primary.json, summary.json
+    └── learning_curves.png
 ```
+
+Runs trained with the stage F4 settings also record `optimizer_steps` per epoch in
+`metrics.csv`, and `train_molecules_per_class`, `train_molecules_by_label`,
+`steps_per_pass`, `passes_per_epoch`, and `optimizer_steps` in `summary.json`.
 
 The human's optional error-category files live outside `output/`, in `reviews/` at the
 repository root (section 10). Grad-CAM overlays of the same photo selection are in

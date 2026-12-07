@@ -611,7 +611,51 @@ It scores about 30 networks on 1,680 images under 63 conditions, roughly 3 milli
 forward passes: expect tens of minutes on a GPU. It refuses to replace earlier results
 unless you add `--overwrite`.
 
-<!-- TODO: list the remaining experiment configs (learning curves) once they exist. -->
+### Learning curves (stage F4)
+
+Trains three ResNet-18 regimes (pretrained full fine-tuning, from scratch, pretrained with
+photo-like degradation) on 50, 100, 250, 500 and 1,000 training molecules per class (see
+[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#9-evaluation-planned), "Learning curves").
+The full-data point of each curve is the existing experiment (`resnet18_full_mixed`,
+`resnet18_scratch_mixed`, `resnet18_full_mixed_degrade`), so it must already be trained and
+evaluated on the current photo set.
+
+1. Train and evaluate each of the 15 configs in `configs/experiment/learning_curve/`. For
+   one config:
+
+   ```bash
+   uv run python -m aliciadata_vision.training.train --config configs/experiment/learning_curve/resnet18_full_mixed_n0050.yaml
+   uv run python -m aliciadata_vision.evaluation.evaluate --experiment configs/experiment/learning_curve/resnet18_full_mixed_n0050.yaml --photos configs/photos/textbook.yaml
+   ```
+
+   All of them, in PowerShell:
+
+   ```powershell
+   Get-ChildItem configs/experiment/learning_curve/*.yaml | ForEach-Object {
+       uv run python -m aliciadata_vision.training.train --config $_.FullName
+       if ($LASTEXITCODE -ne 0) { throw "training failed: $($_.Name)" }
+       uv run python -m aliciadata_vision.evaluation.evaluate --experiment $_.FullName --photos configs/photos/textbook.yaml
+       if ($LASTEXITCODE -ne 0) { throw "evaluation failed: $($_.Name)" }
+   }
+   ```
+
+2. Summarize the curves:
+
+   ```bash
+   uv run python -m aliciadata_vision.evaluation.learning_curves --config configs/learning_curve/resnet18_v1.yaml
+   ```
+
+This writes `output/learning_curves/resnet18_v1/`:
+- per point and dataset: seed-mean balanced accuracy with CI, SD, ROC-AUC (`points.csv`);
+- the synthetic-to-real gap per point (`gap.csv`);
+- exploratory regime differences per size (`differences.csv`);
+- training length per point and seed (`training.csv`);
+- the pre-declared primary comparison (`primary.json`) and a figure
+  (`learning_curves.png`).
+
+Cost: 75 training runs (15 configs x 5 seeds). With the per-epoch step floor, each costs
+about as much as a full-data run of its regime. The summary step refuses to replace earlier
+results unless you add `--overwrite`.
 
 ### Outputs
 

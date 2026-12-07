@@ -18,12 +18,15 @@ from aliciadata_vision.training.config import CNNExperimentConfig, load_cnn_conf
 from aliciadata_vision.training.train import (
     filter_styles,
     load_checkpoint,
+    passes_per_epoch,
     predict,
     predict_logits,
     recalibrate_batch_norm,
     run,
     seed_dir,
+    select_training_subset,
     sigmoid,
+    training_molecules_per_class,
 )
 from aliciadata_vision.utils.paths import find_project_root
 
@@ -53,6 +56,7 @@ def _dataset(data_dir: Path) -> Path:
                         "source_id": f"M:{split}_{label}_{i // 2}",
                         "label": label,
                         "split": split,
+                        "subset_rank": i // 2 if split == "train" else -1,
                         "aromatic_style": "circle" if i % 2 else "kekule",
                         "regions_json": '{"image_size":[32,32],"regions":[]}',
                     }
@@ -507,3 +511,91 @@ def test_repository_degradation_config_differs_only_in_degradation() -> None:
     assert primary.reference_experiment is not None
     assert primary.reference_experiment.as_posix() == "configs/experiment/resnet18_full_mixed.yaml"
     assert (primary.dataset, primary.metric) == ("photos", "balanced_accuracy")
+
+
+# ---------------------------------------------------------------------------------------
+# Learning curves (stage F4): training subsets and the per-epoch step floor
+# ---------------------------------------------------------------------------------------
+
+
+def _subset_frame() -> pd.DataFrame:
+    """Two training molecules per class (two renders each, one dropped) and one val row."""
+    return pd.DataFrame(
+        {
+            "split": ["train"] * 7 + ["val"],
+            "label": [0, 0, 0, 0, 1, 1, 1, 0],
+            "source_id": ["a", "a", "b", "b", "c", "c", "d", "v"],
+            "subset_rank": [1, 1, 0, 0, 0, 0, 1, -1],
+        }
+    )
+
+
+def test_select_training_subset_is_nested_per_class() -> None:
+    frame = _subset_frame()
+    assert select_training_subset(frame, None) is frame
+    one = select_training_subset(frame, 1)
+    # Rank 0 of each class, every render of it; validation untouched.
+    assert sorted(one["source_id"]) == ["b", "b", "c", "c", "v"]
+    two = select_training_subset(frame, 2)
+    assert set(one["source_id"]) <= set(two["source_id"])
+    assert training_molecules_per_class(two) == {0: 2, 1: 2}
+    with pytest.raises(ValueError, match="class 0: asked for 3"):
+        select_training_subset(frame, 3)
+    with pytest.raises(ValueError, match="subset_rank"):
+        select_training_subset(frame.drop(columns="subset_rank"), 1)
+
+
+def test_passes_per_epoch() -> None:
+    assert passes_per_epoch(123, None) == 1
+    assert passes_per_epoch(123, 120) == 1  # the full training set: unchanged
+    assert passes_per_epoch(4, 120) == 30
+    assert passes_per_epoch(7, 120) == 18  # 126 steps
+    assert passes_per_epoch(63, 120) == 2
+
+
+def test_run_with_subset_and_step_floor(tmp_path: Path) -> None:
+    data_dir, out = tmp_path / "data", tmp_path / "output"
+    _dataset(data_dir)
+    # 2 molecules per class x 2 renders = 8 images = 2 steps at batch size 4; floor 5 -> 3
+    # passes (6 steps) per epoch.
+    training = _training(tmp_path, min_steps_per_epoch=5)
+    config = _config(tmp_path, seeds=[0], train_molecules_per_class=2, training=training)
+    summary = run(config, data_dir=data_dir, output_dir=out)[0]
+    assert summary["images"] == {"train": 8, "val": 8}  # validation is not subsampled
+    assert summary["molecules"] == {"train": 4, "val": 4}
+    assert summary["train_molecules_per_class"] == 2
+    assert summary["train_molecules_by_label"] == {"0": 2, "1": 2}
+    assert (summary["steps_per_pass"], summary["passes_per_epoch"]) == (2, 3)
+    assert summary["optimizer_steps"] == 6 * summary["epochs_run"]
+    run_dir = seed_dir(out, "unit_cnn", 0)
+    metrics = pd.read_csv(run_dir / "metrics.csv")
+    assert list(metrics["optimizer_steps"]) == [6 * e for e in metrics["epoch"]]
+    resolved = yaml.safe_load((run_dir / "config.resolved.yaml").read_text(encoding="utf-8"))
+    assert resolved["experiment"]["train_molecules_per_class"] == 2
+    assert resolved["experiment"]["training"]["min_steps_per_epoch"] == 5
+    checkpoint = load_checkpoint(run_dir / "checkpoints" / "best.pt")
+    assert (checkpoint["train_molecules_per_class"], checkpoint["passes_per_epoch"]) == (2, 3)
+    # The cosine schedule spans max_epochs x passes scheduler steps.
+    assert checkpoint["scheduler_state"]["T_max"] == 3 * config.training.max_epochs
+
+
+def test_unset_learning_curve_settings_leave_the_resolved_config_unchanged(
+    tmp_path: Path,
+) -> None:
+    data_dir, out = tmp_path / "data", tmp_path / "output"
+    _dataset(data_dir)
+    summary = run(_config(tmp_path, seeds=[0]), data_dir=data_dir, output_dir=out)[0]
+    assert summary["images"] == {"train": 16, "val": 8}
+    assert (summary["passes_per_epoch"], summary["steps_per_pass"]) == (1, 4)
+    resolved = yaml.safe_load(
+        (seed_dir(out, "unit_cnn", 0) / "config.resolved.yaml").read_text(encoding="utf-8")
+    )
+    assert "train_molecules_per_class" not in resolved["experiment"]
+    assert "min_steps_per_epoch" not in resolved["experiment"]["training"]
+
+
+def test_learning_curve_config_validation(tmp_path: Path) -> None:
+    with pytest.raises(ValidationError):
+        _config(tmp_path, train_molecules_per_class=0)
+    with pytest.raises(ValidationError):
+        _config(tmp_path, training=_training(tmp_path, min_steps_per_epoch=0))
