@@ -1739,6 +1739,189 @@ categories recorded by the human.
   "ring-adjacent atom label" is a partial shortcut. That is a hypothesis from the sheets,
   not a measured result.
 
+### Robustness to test-time corruptions (stage F2, implemented 2026-12-06)
+
+**Question.** How fast does each trained model's accuracy fall when the synthetic test
+images are corrupted? And does F1's degradation training help against corruptions it was
+**not** trained on?
+
+**Method** (`aliciadata_vision.evaluation.robustness`, corruptions in
+`aliciadata_vision.evaluation.corruptions`, config `configs/robustness/corruptions_v1.yaml`):
+- **Scope:** no model is retrained, selected, or tuned, and the photos are not used. Their
+  existing evaluation results are read only, for the exploratory comparison below.
+- **Models:** every seed's best checkpoint of the six regimes evaluated on the photos:
+  - the small CNN;
+  - ResNet-18 frozen, partial, full, and scratch;
+  - ResNet-18 full with F1 degradation.
+- **Images:** the 1,680 test images, prepared once (resize and pad, uint8).
+- **Corruption:** applied on the device after resizing, before each experiment's own
+  channel copy and normalization. Every network sees exactly the same corrupted images.
+  This requires `contrast: none`, which every current experiment uses.
+- **Separate from F1 training code:** the test corruptions share no code with the F1
+  training degradation.
+
+**Corruptions** (14 kinds; 5 severities each, flips 1). Each kind is tagged with whether
+the F1 training degradation contains a similar effect.
+
+| Kind | Severities | Similar in F1 training? |
+|---|---|---|
+| `rotation` (degrees; atom labels rotate too) | 15, 30, 45, 90, 180 | no |
+| `zoom_out` (scale) | 0.9, 0.8, 0.7, 0.6, 0.5 | no |
+| `zoom_in` (scale; close-up crops) | 1.1, 1.2, 1.3, 1.4, 1.5 | no |
+| `translation` (fraction of the side) | 0.05, 0.1, 0.15, 0.2, 0.25 | no |
+| `hflip`, `vflip` (mirror images) | 1 | no |
+| `page_wave` (curved page; amplitude, fraction of the side) | 0.01–0.05 | no |
+| `line_thicken` (pixels added on each side) | 1–5 | no |
+| `salt_pepper` (fraction of pixels) | 0.01, 0.02, 0.05, 0.1, 0.2 | no |
+| `gaussian_noise` (standard deviation) | 0.05, 0.1, 0.15, 0.2, 0.3 | yes (noise) |
+| `gaussian_blur` (sigma, pixels) | 0.5, 1, 1.5, 2, 3 | yes (blur) |
+| `jpeg` (quality) | 50, 30, 20, 10, 5 | yes (jpeg) |
+| `contrast` (factor towards mid-grey) | 0.8, 0.6, 0.4, 0.3, 0.2 | yes (paper levels) |
+| `downsample` (factor) | 1.5, 2, 3, 4, 6 | yes (counted with blur) |
+
+- **Where the severities came from:** set from geometry and the physics of printing and
+  photography (justified per kind in the config), before any F2 result existed. The photo
+  contact sheets of earlier stages had been seen, as for F1.
+- **Not tested:**
+  - *Line thinning:* rendered lines are only 1–2 px wide at 224 px, so thinning erases
+    them.
+  - *Occlusion:* covering part of a drawing could remove the ring, so the label would no
+    longer be certain.
+
+**Label preservation.** A geometric corruption can push a positive's benzene ring off the
+canvas.
+- **Rule:** a positive counts only if at least one of its benzene rings (the stored
+  polygon) stays wholly on the canvas.
+- **Dropped positives:** counted per condition in `conditions.csv` and left out of that
+  condition's metrics.
+- **Negatives:** always count, because cropping cannot create a benzene ring.
+- **`page_wave`:** not checked. It moves pixels by at most 5% of the side.
+
+**Metrics and statistics.**
+- **Per seed and condition:** balanced accuracy (threshold 0.5), accuracy and ROC-AUC.
+- **Curves:** seed mean ± SD per severity.
+- **Bootstrap:** one bootstrap over molecules (2,000 resamples) serves every confidence
+  interval, so differences between experiments are paired.
+- **Aggregate robustness of a set of kinds:** per kind, the mean balanced accuracy over
+  its severities; then the mean over kinds, so each kind weighs the same.
+- **Scopes:** `unseen` (no similar effect in F1), `f1_overlap`, and `all`.
+
+**Pre-declared primary comparison (2026-12-06, before any F2 result).**
+- **Score:** `unseen` aggregate robustness, seed mean.
+- **Comparison:** `resnet18_full_mixed_degrade` minus `resnet18_full_mixed`.
+- **Test:** paired bootstrap over molecules.
+- **It asks:** does F1's degradation training generalize beyond the effects it was trained
+  on?
+- **Everything else is exploratory:**
+  - the `f1_overlap` and `all` scopes;
+  - the per-kind curves;
+  - the other four regimes;
+  - the comparison with photo accuracy across experiments. With 6 experiments this is a
+    6-point Spearman correlation, so it is descriptive only.
+
+**Checks.**
+- **Clean consistency:** the clean condition's logits are compared with each experiment's
+  stage D/F evaluation (`summary.json`, `clean_check`, the largest absolute logit
+  difference). It should be near 0.
+- **Example figures:** they show two seeded random test positives under every condition,
+  so the severities can be checked by eye.
+
+**Results (run 2026-12-06, `output/robustness/corruptions_v1/`, CUDA).**
+
+*Primary comparison (pre-declared).* `unseen` aggregate robustness, seed mean:
+
+| | Off (`resnet18_full_mixed`) | On (`resnet18_full_mixed_degrade`) |
+|---|---|---|
+| `unseen` robustness | 0.878 ± 0.010 | 0.911 ± 0.003 |
+| Clean test BA (context) | 0.965 | 0.971 |
+
+- **Difference (on − off):** +0.033, 95% CI 0.030 to 0.036 (paired bootstrap over 840
+  molecules, p < 0.0005).
+- **Every unseen kind favours degradation on** (kind means):
+
+  | Kind | Off | On | Difference |
+  |---|---|---|---|
+  | `salt_pepper` | 0.663 | 0.825 | +0.162 |
+  | `zoom_out` | 0.880 | 0.908 | +0.028 |
+  | `zoom_in` | 0.946 | 0.966 | +0.020 |
+  | `rotation` | 0.939 | 0.957 | +0.018 |
+  | `page_wave` | 0.942 | 0.957 | +0.016 |
+  | `line_thicken` | 0.677 | 0.693 | +0.016 |
+  | `translation` | 0.956 | 0.970 | +0.013 |
+  | `hflip` | 0.942 | 0.955 | +0.013 |
+  | `vflip` | 0.953 | 0.963 | +0.011 |
+
+  The clean gap is +0.006, so part of each difference is just higher clean accuracy.
+- **Concentration in one kind:** much of the effect comes from `salt_pepper`. It is the
+  "unseen" kind closest to an F1 family (Gaussian noise). Leaving it out, as an
+  exploratory check computed by hand from the kind means with no CI, the `unseen`
+  difference is +0.017. Leaving out `line_thicken` instead gives +0.035.
+
+*Caveat found in the example figures.* `line_thicken` at 3–5 px fills the rings into
+solid blobs, so the drawing no longer shows a ring. Those severities test ink spread past
+the point where the label can be read from the image, not robustness. At radius 3 all six
+regimes sit at 0.53–0.65. This was not foreseen when the severities were set. The
+pre-declared comparison keeps them, and excluding the kind changes little (above).
+
+*Exploratory: all regimes* (seed mean; robustness relative to clean in brackets).
+
+| Regime | Clean | Unseen | F1-overlap | Photos (v2) |
+|---|---|---|---|---|
+| Small CNN | 0.938 | 0.782 (0.83) | 0.566 (0.60) | 0.499 |
+| ResNet-18 frozen | 0.710 | 0.651 (0.92) | 0.639 (0.90) | 0.554 |
+| ResNet-18 partial | 0.877 | 0.779 (0.89) | 0.704 (0.80) | 0.688 |
+| ResNet-18 full | 0.965 | 0.878 (0.91) | 0.782 (0.81) | 0.718 |
+| ResNet-18 scratch | 0.957 | 0.842 (0.88) | 0.688 (0.72) | 0.504 |
+| ResNet-18 full + degradation | 0.971 | 0.911 (0.94) | 0.904 (0.93) | 0.876 |
+
+- **Collapse to one class:** the small CNN falls to 0.50 under contrast, Gaussian noise
+  and salt-and-pepper. The scratch ResNet falls to 0.52 under contrast. Both are near
+  0.50 on the photos.
+- **Contrast for full fine-tuning without degradation:**
+  - It collapses (0.67 at factor 0.4), with a very large seed spread (SD 0.12).
+  - Its seeds also differ most on the photos (0.56–0.89).
+  - Post hoc, read by hand from `metrics.csv`, so exploratory only: the two seeds weakest
+    under contrast 0.4 (seeds 2 and 1, BA 0.51 and 0.57) are also its two weakest on the
+    photos. The Spearman correlation is 0.70 over 5 seeds.
+- **Degradation model under its trained effects:** nearly flat under contrast (0.958 at
+  0.2), noise and JPEG, as expected from its training. Downsampling at factor 4 and above
+  still breaks it (0.65 and 0.57).
+- **Zoom out:** the hardest geometric kind for every regime. The drawing shrinks below the
+  scales seen in training.
+
+*Exploratory: robustness vs photo accuracy across the 6 regimes* (Spearman,
+`photo_correlation.csv`).
+- **Correlations:**
+  - `f1_overlap` aggregate, `gaussian_blur` and `contrast`: ρ = 0.94;
+  - `hflip` and `downsample`: 0.83;
+  - `unseen` aggregate and clean accuracy: 0.54.
+- **How far this goes:**
+  - With 6 points and 18 measures, none of this is a test.
+  - The F1-overlap kinds were chosen to imitate photos, so a high correlation is
+    expected.
+  - It rests mostly on the degradation model being best on both.
+- **What it is consistent with:** photo accuracy tracks robustness to photometric
+  degradation more than robustness to geometric change or clean accuracy.
+
+*Checks.*
+- **Clean check (largest logit difference from the stage D/F evaluations):** 0.002–0.020.
+  - These are small differences, against typical logits of several units.
+  - They are larger than float rounding. They are likely CUDA kernel differences between
+    batch sizes (128 here, 64 in evaluation).
+  - Clean seed-mean balanced accuracy matches the evaluation's closely (full fine-tuning:
+    0.9650 here, 0.9649 in evaluation).
+- **Example figures:** they show the intended corruptions. Zoom-in at 1.4–1.5 crops the
+  drawing edge, and translation 0.25 moves it partly off the canvas.
+- **Positives dropped:** up to 200 of 840 (zoom-in 1.5) and 112 (translation 0.25);
+  details in `conditions.csv`.
+
+**Limitations.**
+- **No distribution-shift tests:** an unseen depiction style, a held-out scaffold family,
+  and a different renderer are not tested. The first needs the style-only models, the
+  second a scaffold split and retraining, and no second renderer is available.
+- **Single shifts:** each corruption is applied alone. Photos combine several effects at
+  once.
+
 ---
 
 ## 10. Photo ground truth and error review
@@ -2002,6 +2185,8 @@ configs/
 ├── preprocess/   # shared preprocessing (section 6)
 ├── augment/      # training-time degradation families (stage F1, section 8)
 ├── photos/       # the textbook-photo set: class folders, extensions, sources
+├── attribution/  # Grad-CAM runs (stage F3)
+├── robustness/   # test-time corruptions and severities (stage F2)
 └── experiment/   # combines data + model + optimizer, schedule, degradation, seeds,
                   # image cache, primary comparison and metric
 ```
@@ -2072,6 +2257,15 @@ output/
     ├── sanity.csv                   # model-parameter randomization check
     ├── primary.json, summary.json
     └── contact_sheets/<experiment>/test_positives_01.png, photos_FP_01.png, ...
+└── robustness/<run>/                # test-time corruptions (stage F2, section 9)
+    ├── conditions.csv               # each condition, F1 overlap, images kept/dropped
+    ├── metrics.csv                  # per experiment, seed, condition
+    ├── curves.csv                   # seed mean, SD, bootstrap CI per condition
+    ├── robustness_summary.csv       # clean, per kind, unseen / f1_overlap / all
+    ├── photo_relation.csv, photo_correlation.csv   # exploratory
+    ├── primary.json, summary.json
+    ├── logits.npz                   # every logit, labels, label-preservation masks
+    └── examples/example_1.png, ...
 ```
 
 The human's optional error-category files live outside `output/`, in `reviews/` at the

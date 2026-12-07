@@ -1,0 +1,100 @@
+# Stage F2: robustness to test-time corruptions of the synthetic test split, no retraining
+# (docs/SYSTEM_ARCHITECTURE.md, section 9, "Robustness").
+# Schema: aliciadata_vision.evaluation.robustness.RobustnessConfig.
+#
+# Severities were set on 2026-12-06 from geometry and the physics of printing and
+# photography, before any F2 result existed. No photo result was used. The photo contact
+# sheets of earlier stages had been seen, as for F1.
+#
+# f1_overlap: true when the F1 training degradation (configs/augment/photo_degradation.yaml)
+# contains a similar effect. Those kinds test what resnet18_full_mixed_degrade was trained
+# on, so they are reported but kept out of the primary comparison.
+
+name: corruptions_v1
+experiments:
+  - configs/experiment/small_cnn_mixed.yaml
+  - configs/experiment/resnet18_frozen_mixed.yaml
+  - configs/experiment/resnet18_partial_mixed.yaml
+  - configs/experiment/resnet18_full_mixed.yaml
+  - configs/experiment/resnet18_scratch_mixed.yaml
+  - configs/experiment/resnet18_full_mixed_degrade.yaml
+seed: 0
+batch_size: 128
+n_bootstrap: 2000
+n_examples: 2
+
+corruptions:
+  # --- Not in F1 training (f1_overlap: false) ------------------------------------------
+  # Book photographed at an angle to the page's axis; 90 and 180 = page turned sideways or
+  # upside down. Atom labels rotate too (render-time rotation keeps them upright).
+  - kind: rotation
+    severities: [15, 30, 45, 90, 180]
+    f1_overlap: false
+  # Photo taken from further away: the drawing fills less of the frame.
+  - kind: zoom_out
+    severities: [0.9, 0.8, 0.7, 0.6, 0.5]
+    f1_overlap: false
+  # Tight crops and close-ups (the drawing fills more than the frame). Positives whose
+  # benzene rings all leave the canvas are dropped (label no longer certain).
+  - kind: zoom_in
+    severities: [1.1, 1.2, 1.3, 1.4, 1.5]
+    f1_overlap: false
+  # Off-centre crops: shift by this fraction of the side. Same dropping rule.
+  - kind: translation
+    severities: [0.05, 0.1, 0.15, 0.2, 0.25]
+    f1_overlap: false
+  # Mirror images: still valid drawings of the mirror-image molecule; text mirrored.
+  - kind: hflip
+    severities: [1]
+    f1_overlap: false
+  - kind: vflip
+    severities: [1]
+    f1_overlap: false
+  # Curved page near the spine: smooth displacement up to this fraction of the side
+  # (F1's perspective warp keeps straight lines straight).
+  - kind: page_wave
+    severities: [0.01, 0.02, 0.03, 0.04, 0.05]
+    f1_overlap: false
+  # Heavier print or ink spread: lines grow by this many pixels on each side (rendered
+  # lines are about 1-2 px at 224 px).
+  - kind: line_thicken
+    severities: [1, 2, 3, 4, 5]
+    f1_overlap: false
+  # Dust and specks: this fraction of pixels set to black or white (F1 noise is Gaussian,
+  # standard deviation at most 0.03).
+  - kind: salt_pepper
+    severities: [0.01, 0.02, 0.05, 0.1, 0.2]
+    f1_overlap: false
+
+  # --- Similar effect in F1 training (f1_overlap: true); exploratory ---------------------
+  # Sensor noise (F1: std 0-0.03, so these go beyond the training range).
+  - kind: gaussian_noise
+    severities: [0.05, 0.1, 0.15, 0.2, 0.3]
+    f1_overlap: true
+  # Defocus (F1: sigma 0.2-1.2 px).
+  - kind: gaussian_blur
+    severities: [0.5, 1.0, 1.5, 2.0, 3.0]
+    f1_overlap: true
+  # Camera JPEG coding (F1: quality 50-95).
+  - kind: jpeg
+    severities: [50, 30, 20, 10, 5]
+    f1_overlap: true
+  # Grey paper and faded ink (F1's paper family maps ink to at most 0.3 and paper to at
+  # least 0.7, i.e. down to about contrast 0.4).
+  - kind: contrast
+    severities: [0.8, 0.6, 0.4, 0.3, 0.2]
+    f1_overlap: true
+  # Low-resolution photo: down by this factor and back up. Counted as overlapping with
+  # F1's blur, since both remove fine detail.
+  - kind: downsample
+    severities: [1.5, 2, 3, 4, 6]
+    f1_overlap: true
+
+# Pre-declared before any F2 result (2026-12-06): robustness to the corruptions not in
+# F1 training (f1_overlap: false). Per kind, mean balanced accuracy over its severities;
+# then the mean over kinds (each kind weighs the same); seed mean. Degradation on minus
+# off, paired bootstrap over molecules. Everything else is exploratory: the other scopes,
+# per-kind curves, the other experiments, and the comparison with photo accuracy.
+primary_comparison:
+  experiment: configs/experiment/resnet18_full_mixed_degrade.yaml
+  reference: configs/experiment/resnet18_full_mixed.yaml
