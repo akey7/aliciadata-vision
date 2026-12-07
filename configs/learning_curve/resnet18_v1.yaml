@@ -1,0 +1,50 @@
+# Stage F4: learning curves of three ResNet-18 regimes on nested subsets of the training
+# molecules (docs/SYSTEM_ARCHITECTURE.md, "Learning curves").
+# Schema: aliciadata_vision.evaluation.learning_curves.LearningCurveConfig.
+#
+# Sizes: 50, 100, 250, 500, 1000 molecules per class, plus the full training set (about
+# 1960 per class; outputs report the exact count), which is the existing experiment of
+# each regime. Every point: 5 seeds, the full validation split for checkpoint selection,
+# the same synthetic test split and the same photos. The photos are never used to choose
+# anything.
+
+name: resnet18_v1
+seed: 0
+n_bootstrap: 2000
+
+regimes:
+  - name: pretrained_full
+    experiments:
+      - configs/experiment/learning_curve/resnet18_full_mixed_n0050.yaml
+      - configs/experiment/learning_curve/resnet18_full_mixed_n0100.yaml
+      - configs/experiment/learning_curve/resnet18_full_mixed_n0250.yaml
+      - configs/experiment/learning_curve/resnet18_full_mixed_n0500.yaml
+      - configs/experiment/learning_curve/resnet18_full_mixed_n1000.yaml
+      - configs/experiment/resnet18_full_mixed.yaml
+  - name: scratch
+    experiments:
+      - configs/experiment/learning_curve/resnet18_scratch_mixed_n0050.yaml
+      - configs/experiment/learning_curve/resnet18_scratch_mixed_n0100.yaml
+      - configs/experiment/learning_curve/resnet18_scratch_mixed_n0250.yaml
+      - configs/experiment/learning_curve/resnet18_scratch_mixed_n0500.yaml
+      - configs/experiment/learning_curve/resnet18_scratch_mixed_n1000.yaml
+      - configs/experiment/resnet18_scratch_mixed.yaml
+  - name: pretrained_full_degrade
+    experiments:
+      - configs/experiment/learning_curve/resnet18_full_mixed_degrade_n0050.yaml
+      - configs/experiment/learning_curve/resnet18_full_mixed_degrade_n0100.yaml
+      - configs/experiment/learning_curve/resnet18_full_mixed_degrade_n0250.yaml
+      - configs/experiment/learning_curve/resnet18_full_mixed_degrade_n0500.yaml
+      - configs/experiment/learning_curve/resnet18_full_mixed_degrade_n1000.yaml
+      - configs/experiment/resnet18_full_mixed_degrade.yaml
+
+# Pre-declared before any learning-curve run (2026-12-06): synthetic test balanced
+# accuracy, mean over the 5 seeds, pretrained full fine-tuning minus the same network from
+# random initialization, averaged over the six sizes (each size weighs the same), paired
+# bootstrap over test molecules. Everything else, including every photo result and the
+# synthetic-to-real gap, is exploratory.
+primary_comparison:
+  regime: pretrained_full
+  reference: scratch
+  dataset: test
+  metric: balanced_accuracy

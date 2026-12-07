@@ -5,42 +5,42 @@ Classification of Molecular Diagrams**
 
 [![CI](https://github.com/akey7/aliciadata-vision/actions/workflows/ci.yml/badge.svg)](https://github.com/akey7/aliciadata-vision/actions/workflows/ci.yml)
 
-> **Status:** early development. The environment, tooling, and CI are in place; the data,
-> model, training, and evaluation code is not written yet. No results are reported here.
+> **Status:** in development. Data generation, training, and evaluation are implemented.
+> The abstract gives the headline result; full results for every stage are in
+> [docs/SYSTEM_ARCHITECTURE.md](docs/SYSTEM_ARCHITECTURE.md), section 9.
 
 ## Abstract
 
 Does a 2D molecular diagram contain a benzene ring? A chemist answers at a glance, and the
-label can be computed exactly from a molecule's structure. That makes the task a useful
-testbed for scientific image classification under data constraints: because ground truth is
-unambiguous, any failure can be traced to the model and the data rather than to label noise,
-and the questions it raises (how much labeled data is needed, what pretraining buys, whether
-a model attends to the right evidence) apply to many scientific imaging problems with small,
-expensive datasets.
+label can be computed exactly from a molecule's structure. Because the ground truth is
+unambiguous, every failure traces to the model or the data rather than to label noise. That
+makes the task a clean testbed for scientific image classification with small, expensive
+datasets: how much labeled data is needed, what pretraining buys, and whether a model attends
+to the right evidence.
 
 The project studies **synthetic-to-real transfer**. Models are trained only on diagrams
-rendered with RDKit, where labels come from an explicit, versioned SMARTS substructure query
-and the exact position of every atom is known. They are then evaluated, frozen, on roughly
-400 photographs of diagrams in old textbooks: printed, aged, and photographed under
-uncontrolled conditions. A person sorted every photo into its class folder before any model was
-trained; those folders are the ground truth, and every misclassified photo is laid out for
-inspection.
+rendered with RDKit, labeled by an explicit, versioned SMARTS substructure query, with the
+position of every atom known. They are then evaluated, frozen, on about 400 photographs of
+diagrams in old textbooks. A person sorted the photos into class folders before any model was
+trained; those folders are the ground truth.
 
 Three pillars organize the work. **Transfer learning:** ImageNet-pretrained backbones under
-frozen, partial, and full fine-tuning, compared with random initialization across learning
-curves of nested training-set sizes. **Robustness:** degradation curves under controlled
-geometric, photometric, and depiction-style shifts, related to the real shift in the
-photographs. **Interpretability:** attribution maps scored quantitatively against known ring
-locations on synthetic images, with sanity checks, and used qualitatively to inspect the photo
-errors.
+frozen, partial, and full fine-tuning, compared with random initialization across nested
+training-set sizes. **Robustness:** accuracy under controlled test-time corruptions.
+**Interpretability:** attribution maps scored against known ring locations, with sanity
+checks.
 
-Rigor measures include molecule-level and Bemis–Murcko scaffold splits with deduplication,
-dummy, classical, and small-CNN baselines, multi-seed runs with confidence intervals and
-paired tests, and a photo set that is never used for model selection.
+**Headline result.** In the pre-declared learning-curve comparison (ResNet-18, five seeds, 50
+to about 1,960 training molecules per class), ImageNet pretraining beat training from scratch
+on the synthetic test split by 0.154 balanced accuracy, averaged over six training-set sizes
+(95% CI 0.143–0.164). The advantage was 0.19–0.25 up to 500 molecules per class and only
+0.008 with the full set. Results for every stage, including the photographs, are in
+[docs/SYSTEM_ARCHITECTURE.md](docs/SYSTEM_ARCHITECTURE.md), section 9.
 
-On the engineering side, the code uses PyTorch and torchvision, is managed with `uv`, runs
-every experiment from a validated YAML config, runs on CPU, CUDA, and Apple MPS, and is
-checked in CI with Ruff, mypy, and pytest.
+Rigor measures include deduplicated, molecule-level splits; dummy, classical, and small-CNN
+baselines; multi-seed runs with confidence intervals and paired tests; and a photo set never
+used for model selection. The PyTorch code is managed with `uv`, driven by validated YAML
+configs, runs on CPU, CUDA, or Apple MPS, and is checked in CI with Ruff, mypy, and pytest.
 
 ## Quick start
 

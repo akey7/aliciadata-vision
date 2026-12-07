@@ -19,12 +19,18 @@ validation batches never are. With ``training.cache_images``, images are prepare
 kept in memory (:mod:`aliciadata_vision.training.inputs`). Either one switches to the uint8
 input path; without degradation it gives the same network input as the standard path.
 
+Stage F4 (learning curves): ``train_molecules_per_class`` trains on a nested subset of the
+training molecules (``subset_rank < n`` per class; validation is never subsampled), and
+``training.min_steps_per_epoch`` makes each epoch at least that many optimizer steps by
+running whole passes over a small training set before validating. Epoch limits, patience
+and the cosine schedule then mean the same number of steps for every subset size.
+
 Writes ``output/runs/<experiment name>/seed_<seed>/``:
 
 - ``config.resolved.yaml``: the experiment, network, preprocessing, and data configs;
 - ``environment.json``: Python and package versions, device, git commit, seed;
 - ``metrics.csv``: one row per epoch (train loss, validation loss, balanced accuracy,
-  ROC-AUC, learning rate, seconds);
+  ROC-AUC, learning rate, cumulative optimizer steps, seconds);
 - ``val_predictions.csv``: the best epoch's validation predictions, per image;
 - ``checkpoints/best.pt`` and ``checkpoints/last.pt``: model, optimizer, scheduler and
   scaler state, epoch, config hash, metrics, and the settings needed to rebuild the model;
@@ -102,6 +108,7 @@ BEST_CHECKPOINT = "best.pt"
 LAST_CHECKPOINT = "last.pt"
 SUMMARY_FILE = "summary.json"
 THRESHOLD = 0.5
+SUBSET_COLUMN = "subset_rank"
 
 FloatArray = npt.NDArray[np.float64]
 IntArray = npt.NDArray[np.int64]
@@ -130,6 +137,59 @@ def filter_styles(metadata: pd.DataFrame, styles: Sequence[str] | None) -> pd.Da
         raise ValueError(f"no images with aromatic_style {missing} (present: {sorted(present)})")
     keep = metadata["aromatic_style"].astype(str).isin(list(styles))
     return metadata[keep].reset_index(drop=True)
+
+
+def training_molecules_per_class(metadata: pd.DataFrame) -> dict[int, int]:
+    """Number of distinct training molecules (``source_id``) of each label."""
+    train = metadata[metadata["split"] == FIT_SPLIT]
+    counts = train.groupby("label")["source_id"].nunique()
+    return {int(str(label)): int(n) for label, n in counts.items()}
+
+
+def select_training_subset(metadata: pd.DataFrame, molecules_per_class: int | None) -> pd.DataFrame:
+    """Keep the first ``molecules_per_class`` training molecules of each class.
+
+    A molecule is kept if its ``subset_rank`` (a seeded random order within each class,
+    from the split stage) is below ``molecules_per_class``, so the subsets are nested.
+    Every render of a kept molecule stays; rows of the other splits are untouched. Apply
+    it after :func:`filter_styles`, so the count is of molecules that still have images.
+
+    Args:
+        metadata: Image metadata (one row per image) with ``split``, ``label``,
+            ``source_id`` and ``subset_rank``.
+        molecules_per_class: Molecules per class to keep; None = all rows unchanged.
+
+    Raises:
+        ValueError: If ``subset_rank`` is missing or a class would get fewer molecules
+            than asked (it has too few, or some of its ranks have no images).
+    """
+    if molecules_per_class is None:
+        return metadata
+    if SUBSET_COLUMN not in metadata.columns:
+        raise ValueError("train_molecules_per_class needs the subset_rank metadata column")
+    is_train = metadata["split"] == FIT_SPLIT
+    ranks = metadata[SUBSET_COLUMN].astype(int)
+    keep = ~is_train | ((ranks >= 0) & (ranks < molecules_per_class))
+    subset = metadata[keep].reset_index(drop=True)
+    available = training_molecules_per_class(metadata)
+    chosen = training_molecules_per_class(subset)
+    for label in sorted(available):
+        if chosen.get(label, 0) != molecules_per_class:
+            raise ValueError(
+                f"class {label}: asked for {molecules_per_class} training molecules, got "
+                f"{chosen.get(label, 0)} (the class has {available[label]})"
+            )
+    return subset
+
+
+def passes_per_epoch(steps_per_pass: int, min_steps_per_epoch: int | None) -> int:
+    """Whole passes over the training set per epoch, so an epoch has enough steps.
+
+    ``ceil(min_steps_per_epoch / steps_per_pass)``, at least 1; 1 when the floor is None.
+    """
+    if min_steps_per_epoch is None or steps_per_pass >= min_steps_per_epoch:
+        return 1
+    return math.ceil(min_steps_per_epoch / max(steps_per_pass, 1))
 
 
 def make_loader(
@@ -335,8 +395,15 @@ def _resolved_configs(
     # expect, so they differ only in initialization and in what is trained.
     if isinstance(network_config, ResNetConfig) and preprocess_config.normalize != "imagenet":
         raise ValueError("ResNet networks need ImageNet-normalized input (normalize: imagenet)")
+    experiment = config.model_dump(mode="json")
+    # The stage F4 settings are left out when unset, so the resolved config and its hash
+    # stay what they were before the settings existed.
+    if config.train_molecules_per_class is None:
+        del experiment["train_molecules_per_class"]
+    if config.training.min_steps_per_epoch is None:
+        del experiment["training"]["min_steps_per_epoch"]
     resolved = {
-        "experiment": config.model_dump(mode="json"),
+        "experiment": experiment,
         "network": network_config.model_dump(mode="json"),
         "preprocess": preprocess_config.model_dump(mode="json"),
         "data": data_config.model_dump(mode="json"),
@@ -397,6 +464,7 @@ def train_seed(
     folder = data_dir / "processed" / data_config.name
     metadata_sha256 = file_sha256(folder / METADATA_FILE)
     metadata = filter_styles(load_image_metadata(folder), config.train_styles)
+    metadata = select_training_subset(metadata, config.train_molecules_per_class)
     preprocessor = Preprocessor(preprocess_config)
     train_set = SyntheticImageDataset(folder, FIT_SPLIT, preprocessor, metadata=metadata)
     val_set = SyntheticImageDataset(folder, EVAL_SPLIT, preprocessor, metadata=metadata)
@@ -447,6 +515,9 @@ def train_seed(
         calibration_set = Subset(train_source, sorted(int(i) for i in chosen))
         calibration_loader = make_loader(calibration_set, shuffle=False, **loader_args)
 
+    steps_per_pass = len(train_loader)
+    passes = passes_per_epoch(steps_per_pass, training.min_steps_per_epoch)
+
     model = build_network(network_config).to(device)
     # Frozen parameters (transfer-learning regimes) are left out of the optimizer, so
     # weight decay cannot move them either.
@@ -456,12 +527,15 @@ def train_seed(
     )
     scheduler: torch.optim.lr_scheduler.LRScheduler | None = None
     if training.scheduler == "cosine":
-        scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, training.max_epochs)
+        # Stepped after every pass, so it spans max_epochs whatever the passes per epoch.
+        scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
+            optimizer, training.max_epochs * passes
+        )
     use_amp = _amp_enabled(training.mixed_precision, device)
     scaler = torch.amp.GradScaler(device.type, enabled=use_amp)
     logger.info(
         "%s seed %d: %d train / %d val images, %d parameters, device %s, AMP %s, "
-        "degradation %s, cache %s",
+        "degradation %s, cache %s, %d pass(es) of %d steps per epoch",
         config.name,
         seed,
         len(train_set),
@@ -471,6 +545,8 @@ def train_seed(
         use_amp,
         degradation.name if degradation is not None else "none",
         training.cache_images,
+        passes,
+        steps_per_pass,
     )
 
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -498,18 +574,23 @@ def train_seed(
     for epoch in range(1, training.max_epochs + 1):
         epoch_start = time.perf_counter()
         learning_rate = float(optimizer.param_groups[0]["lr"])
-        train_loss = train_one_epoch(
-            model,
-            train_loader,
-            optimizer,
-            scaler,
-            device,
-            use_amp=use_amp,
-            grad_clip_norm=training.grad_clip_norm,
-            prepare=train_prepare,
-        )
-        if scheduler is not None:
-            scheduler.step()
+        pass_losses = []
+        for _ in range(passes):
+            pass_losses.append(
+                train_one_epoch(
+                    model,
+                    train_loader,
+                    optimizer,
+                    scaler,
+                    device,
+                    use_amp=use_amp,
+                    grad_clip_norm=training.grad_clip_norm,
+                    prepare=train_prepare,
+                )
+            )
+            if scheduler is not None:
+                scheduler.step()
+        train_loss = float(np.mean(pass_losses))  # passes have equal sizes
         if calibration_loader is not None:
             recalibrate_batch_norm(model, calibration_loader, device, train_prepare)
         y_val, proba, val_loss = predict(model, val_loader, device, eval_prepare)
@@ -522,6 +603,7 @@ def train_seed(
             "val_balanced_accuracy": score,
             "val_roc_auc": roc_auc(y_val, proba),
             "learning_rate": learning_rate,
+            "optimizer_steps": epoch * passes * steps_per_pass,
             "seconds": round(time.perf_counter() - epoch_start, 2),
         }
         history.append(row)
@@ -540,6 +622,8 @@ def train_seed(
                 degradation.model_dump(mode="json") if degradation is not None else None
             ),
             "metadata_sha256": metadata_sha256,
+            "train_molecules_per_class": config.train_molecules_per_class,
+            "passes_per_epoch": passes,
             "model_state": model.state_dict(),
             "optimizer_state": optimizer.state_dict(),
             "scheduler_state": scheduler.state_dict() if scheduler is not None else None,
@@ -596,6 +680,13 @@ def train_seed(
             FIT_SPLIT: int(train_set.metadata["source_id"].nunique()),
             EVAL_SPLIT: int(val_set.metadata["source_id"].nunique()),
         },
+        "train_molecules_per_class": config.train_molecules_per_class,
+        "train_molecules_by_label": {
+            str(label): n for label, n in training_molecules_per_class(metadata).items()
+        },
+        "steps_per_pass": steps_per_pass,
+        "passes_per_epoch": passes,
+        "optimizer_steps": len(history) * passes * steps_per_pass,
         "parameters": count_parameters(model),
         "parameters_total": count_parameters(model, trainable_only=False),
         "best_epoch": best_epoch,

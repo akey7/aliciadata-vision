@@ -104,6 +104,12 @@ class TrainingConfig(BaseModel):
             faster when the CPU limits training. Memory: about 50 KB per 224 px image.
         deterministic: Request deterministic torch algorithms (slower; see
             :func:`aliciadata_vision.utils.seed.seed_everything` for the CUDA/MPS caveats).
+        min_steps_per_epoch: An epoch is at least this many optimizer steps: when one pass
+            over the training images is shorter, each epoch makes ``ceil(min_steps_per_epoch
+            / steps per pass)`` whole passes before validating (learning curves, stage F4).
+            ``max_epochs``, ``min_epochs``, the patience and the cosine schedule then count
+            in the same number of steps for every training-set size. None = one pass per
+            epoch (also the result whenever one pass is long enough).
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -123,6 +129,7 @@ class TrainingConfig(BaseModel):
     num_workers: int = Field(default=4, ge=0)
     cache_images: bool = False
     deterministic: bool = False
+    min_steps_per_epoch: int | None = Field(default=None, ge=1)
 
     @model_validator(mode="after")
     def _check_epochs(self) -> TrainingConfig:
@@ -178,6 +185,11 @@ class CNNExperimentConfig(BaseModel):
         selection_metric: Validation metric for early stopping and the best checkpoint.
         training: Optimization settings.
         primary_comparison: The pre-declared primary comparison, or None (exploratory).
+        train_molecules_per_class: Train on this many molecules of each class (learning
+            curves, stage F4): those with ``subset_rank < n``, so every smaller subset is
+            inside every larger one. All renders of a chosen molecule are kept (after the
+            ``train_styles`` filter). Validation is never subsampled. None = every
+            training molecule.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -192,6 +204,7 @@ class CNNExperimentConfig(BaseModel):
     selection_metric: Literal["balanced_accuracy"] = "balanced_accuracy"
     training: TrainingConfig = Field(default_factory=TrainingConfig)
     primary_comparison: PrimaryComparison | None = None
+    train_molecules_per_class: int | None = Field(default=None, ge=1)
 
     @field_validator("name")
     @classmethod
