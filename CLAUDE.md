@@ -88,8 +88,9 @@ aliciadata-vision/
 ├── output/                     # (gitignored, HUMAN-ONLY — Hard Restriction 2) checkpoints, metrics, figures, run logs
 ├── docs/
 │   ├── INSTALLATION_AND_EXECUTION.md  # How to obtain data, install, and execute
-│   ├── SYSTEM_ARCHITECTURE.md         # How the various modules work together
-│   └── RESULTS_TABLE.md               # Frozen numbers for the blog post, with sources
+│   └── SYSTEM_ARCHITECTURE.md         # How the various modules work together
+├── figures_and_tables/         # Committed figures and tables for the blog post (public)
+│   └── RESULTS_TABLE.md        # Frozen numbers for the blog post, with sources
 ├── src/
 │   └── aliciadata_vision/
 │       ├── data/               # Dataset generation, labeling, and splitting
@@ -118,7 +119,7 @@ aliciadata-vision/
 
 This is a personal CNN project on a dataset the human gathered, not an attempt to advance the state of the art. Its end product is one **"Methods and Results" blog post**. The scope is now what that post needs. The Hard Restrictions are unchanged.
 
-**Questions already answered** (frozen numbers and sources in `docs/RESULTS_TABLE.md`; method and caveats in `docs/SYSTEM_ARCHITECTURE.md`, section 9):
+**Questions already answered** (frozen numbers and sources in `figures_and_tables/RESULTS_TABLE.md`; method and caveats in `docs/SYSTEM_ARCHITECTURE.md`, section 9):
 
 1. Can CNNs trained only on RDKit renders classify textbook photos? Baselines, small CNN, and ResNet-18 frozen / partial / full / scratch (stages B–D, with the seed vote, stage E).
 2. Does photo-like degradation during training close the synthetic-to-real gap? (F1)
@@ -138,7 +139,7 @@ This is a personal CNN project on a dataset the human gathered, not an attempt t
 
 **In scope from now on:**
 
-- Keeping `docs/RESULTS_TABLE.md` correct: numbers only from the human's runs, each with its source file under `output/`.
+- Keeping `figures_and_tables/RESULTS_TABLE.md` correct: numbers only from the human's runs, each with its source file under `output/`.
 - A figures notebook in `notebooks/` that reads existing outputs and draws the post's figures. Claude edits cell source only; the human runs it. Figures of the textbook photos are the human's decision (copyright); default to synthetic images.
 - Support for the error review (outline item 5): reading the human's `reviews/<run id>.csv` and tabulating categories, as in §10.
 - A limitations summary that collects the caveats already in the docs.
@@ -306,7 +307,7 @@ Report degradation curves (metric vs severity), not just a single number. Traini
 - **`README.md`** — opens with a **~300-word abstract** that speaks to both scientific and engineering readers: the problem, why a "simple" task is a good testbed for data-constrained scientific imaging, the synthetic-to-real design (training on RDKit-generated diagrams, evaluating on ~400 photographs from old textbooks, labeled by the human sorting them into class folders before any model was trained), the three pillars (transfer learning, robustness, interpretability), the rigor measures (leakage-controlled splits, baselines, multi-seed statistics, quantitative interpretability), and the engineering stack (PyTorch 2.14, uv, config-driven experiments, CI). Then: a short quick-start pointing to `docs/INSTALLATION_AND_EXECUTION.md`, a pointer to `docs/SYSTEM_ARCHITECTURE.md`, and a link to the **"Methods and Results"** article on the author's blog. Use only the URL the human supplies; never invent one. The abstract quotes one headline result (the F4 primary comparison) and points to `docs/SYSTEM_ARCHITECTURE.md` for the rest; keep it at about 300 words.
 - **`docs/INSTALLATION_AND_EXECUTION.md`** — how to obtain the source molecule data (source, license, and download/retrieval steps), install `uv`, `uv sync`, generate the synthetic dataset, run training/evaluation for each experiment config, run tests, and where outputs appear. All commands use `uv run`. It must also describe the textbook photo set: where it goes (`data/textbook_photos/`), the required path and file-naming conventions for each class, the list of source textbooks, how the photos were captured and labeled (to be written or confirmed by the human), and the fact that the photographs are probably not redistributable because the textbook content is under copyright. Do not suggest committing or publishing them; the docs explain how someone could assemble a comparable set instead.
 - **`docs/SYSTEM_ARCHITECTURE.md`** — how `data` → `models` → `training` → `evaluation` fit together, including the separate synthetic and photo data paths and where they share preprocessing; config schema; the labeling definition and its edge-case decisions; the splitting strategy; the photo ground truth and error-review workflow (§10); run-directory layout under `output/`; extension points (adding a backbone, a corruption, an attribution method). A Mermaid diagram of the pipeline is welcome.
-- **`docs/RESULTS_TABLE.md`** — the frozen numbers the blog post quotes, each with its source file under `output/`. Numbers only, no interpretation.
+- **`figures_and_tables/RESULTS_TABLE.md`** — the frozen numbers the blog post quotes, each with its source file under `output/`. Numbers only, no interpretation.
 - Full interpretation belongs in the blog article. `docs/SYSTEM_ARCHITECTURE.md`, section 9, records each stage's results with method notes and caveats. Every number in any doc must come from a run the human performed (Hard Restriction 9).
 - When code changes alter behavior described in docs, update the docs in the same change.
 

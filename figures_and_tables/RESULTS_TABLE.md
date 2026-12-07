@@ -3,7 +3,8 @@
 Every number the "Methods and Results" blog post is expected to quote, with the file it
 comes from. All numbers come from runs the human performed; none are estimated. Paths are
 relative to `output/` unless they start with `data/` or `configs/`. Interpretation, method
-details, and caveats are in [SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md), section 9.
+details, and caveats are in [docs/SYSTEM_ARCHITECTURE.md](../docs/SYSTEM_ARCHITECTURE.md),
+section 9.
 
 **Conventions.**
 - BA = balanced accuracy at the fixed 0.5 threshold. AUC = ROC-AUC (from logits for the
