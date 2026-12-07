@@ -358,6 +358,14 @@ def _write_stand_ins(tmp_path: Path) -> tuple[Path, Path, dict[str, Any]]:
         (evaluation / experiment / "vote").mkdir(parents=True)
         _seed_summary().to_csv(evaluation / experiment / "seed_summary.csv", index=False)
         _vote_metrics().to_csv(evaluation / experiment / "vote" / "metrics.csv", index=False)
+    pd.DataFrame({"image_id": ["n1", "p1"], "outcome": ["FP", "TP"]}).to_csv(
+        evaluation / "exp_a" / "vote" / "votes_photos.csv", index=False
+    )
+    pd.DataFrame({"image_id": ["n1", "p1"], "outcome": ["TN", "FN"]}).to_csv(
+        evaluation / "exp_b" / "vote" / "votes_photos.csv", index=False
+    )
+    review = tmp_path / "review.csv"
+    review.write_text("image_id,error_category,notes\nn1,caption_text,\np1,,\n", encoding="utf-8")
     (output_dir / "learning_curves" / "lc").mkdir(parents=True)
     _points().to_csv(output_dir / "learning_curves" / "lc" / "points.csv", index=False)
     attribution = output_dir / "attribution" / "att"
@@ -385,6 +393,8 @@ def _write_stand_ins(tmp_path: Path) -> tuple[Path, Path, dict[str, Any]]:
         preprocess_config=str(preprocess),
         degradation_config=str(find_project_root() / "configs/augment/photo_degradation.yaml"),
         baselines={"dummy": "Dummy", "hog": "HOG"},
+        review_file=str(review),
+        review_experiments=dict(EXPERIMENTS),
     )
     return data_dir, output_dir, config
 
@@ -397,9 +407,14 @@ def test_run_writes_every_figure_and_the_manifest(tmp_path: Path) -> None:
 
     out_dir = tmp_path / "figures"
     names = {w.file for w in written}
-    assert len(names) == len(FIGURE_KEYS) + len(EXPERIMENTS) - 1  # one copy per experiment
+    # One Grad-CAM copy per experiment; the error review adds a figure and a table.
+    assert len(names) == len(FIGURE_KEYS) + len(EXPERIMENTS) - 1 + 1
     for name in names:
         assert (out_dir / name).is_file()
+    review_table = (out_dir / "ERROR_REVIEW.md").read_text(encoding="utf-8")
+    assert "| A | FP | caption_text | 1 |" in review_table
+    assert "| B | FN | (none recorded) | 1 |" in review_table
+    assert "A vs B" in review_table
     manifest = (out_dir / MANIFEST_FILE).read_text(encoding="utf-8")
     assert "fig05_learning_curves.png" in manifest
     assert "`output/learning_curves/lc/points.csv`" in manifest
@@ -422,3 +437,6 @@ def test_run_rejects_unknown_figures_and_missing_outputs(tmp_path: Path) -> None
     (output_dir / "robustness" / "rob" / "curves.csv").unlink()
     with pytest.raises(FileNotFoundError, match=r"curves\.csv"):
         run(config, data_dir=data_dir, output_dir=output_dir, only=["robustness"])
+    no_review = BlogFiguresConfig(**{**raw, "review_file": None})
+    with pytest.raises(ValueError, match="review_file"):
+        run(no_review, data_dir=data_dir, output_dir=output_dir, only=["error_review"])

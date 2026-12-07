@@ -61,3 +61,11 @@ robustness: corruptions_v1
 robustness_experiments:
   resnet18_full_mixed: Full fine-tuning
   resnet18_full_mixed_degrade: Full fine-tuning + degradation
+
+# Figure 10 and ERROR_REVIEW.md: the photo errors of these majority votes, by the error
+# category the human recorded in the review file (read only; CLAUDE.md section 10). The
+# first experiment is the reference for the "fixed / wrong in both / new" table.
+review_file: reviews/photo_errors.csv
+review_experiments:
+  resnet18_full_mixed: Full fine-tuning
+  resnet18_full_mixed_degrade: Full fine-tuning + degradation

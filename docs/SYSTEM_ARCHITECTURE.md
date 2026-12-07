@@ -2315,7 +2315,7 @@ creates or edits it.
 | Column | Content |
 |---|---|
 | `image_id` | the photo's ID, exactly as in `votes_photos.csv` |
-| `error_category` | empty, or one of `caption_text`, `unusual_depiction`, `label_ambiguous`, `poor_photo_quality`, `other` |
+| `error_category` | empty, or one of `caption_text`, `unusual_depiction`, `label_ambiguous`, `poor_photo_quality`, `other`, `close_up_scale`, `ring_adjacent_label` |
 | `notes` | free text (not analysed) |
 
 Only the photos the human wants to annotate need a row. When the file exists, the vote
@@ -2324,6 +2324,33 @@ script validates it (fails on unknown IDs, duplicates, or categories) and writes
 counted as `(none recorded)`. The file carries no label column, and nothing in it changes a
 label. Error analysis is reported by outcome and category with counts, never with
 hand-picked examples. Whether to commit the review files is the human's choice.
+
+**Categories added on 2026-12-07,** before any photo was categorized, from the Grad-CAM
+review (section 9, stage F3):
+- `close_up_scale`: a close-up crop where the ring is larger than any ring in the training
+  images. This is the suspected cause of the false negatives with degradation.
+- `ring_adjacent_label`: atom labels next to a non-benzene ring, the suspected
+  false-positive shortcut.
+
+**The error review for the blog post** uses one shared file, `reviews/photo_errors.csv`, for
+the votes of full fine-tuning and full fine-tuning with degradation. With one file, a photo
+that both models get wrong gets a single category. Claude created the file on 2026-12-07 as
+a blank template: the 92 photos that are errors in either vote, with each vote's outcome in
+`outcome_resnet18_full_mixed` and `outcome_resnet18_full_mixed_degrade`, and empty
+`error_category` and `notes` columns. The human fills in the categories; no code writes to
+the file. The outcome columns are a reading aid only. The tabulation checks them against
+the current votes and stops if they differ, so a review is never applied to other votes.
+
+`aliciadata_vision.evaluation.error_review`, run by the blog-figures script, tabulates
+the file. It writes `figures_and_tables/fig10_error_categories.png` and
+`figures_and_tables/ERROR_REVIEW.md`:
+- errors per vote, outcome (FP, FN), and category;
+- per category, the photos wrong in both votes, wrong only without degradation (`fixed`),
+  and wrong only with degradation (`new`).
+
+Outcomes always come from the votes. Errors without a category are counted as
+`(none recorded)`. The per-experiment files `reviews/<experiment>_vote.csv` read by the vote
+script still work, but the blog post uses the shared file.
 
 ---
 
