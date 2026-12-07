@@ -89,6 +89,11 @@ aliciadata-vision/
 ├── docs/
 │   ├── INSTALLATION_AND_EXECUTION.md  # How to obtain data, install, and execute
 │   └── SYSTEM_ARCHITECTURE.md         # How the various modules work together
+├── figures_and_tables/         # Committed figures and tables for the blog post (public)
+│   ├── RESULTS_TABLE.md        # Frozen numbers for the blog post, with sources
+│   ├── LIMITATIONS.md          # Caveats collected from the docs, for the post
+│   └── fig*.png, FIGURES.md, ERROR_REVIEW.md   # Written by ...evaluation.blog_figures
+├── reviews/                    # HUMAN-OWNED error categories (photo_errors.csv); code only reads
 ├── src/
 │   └── aliciadata_vision/
 │       ├── data/               # Dataset generation, labeling, and splitting
@@ -110,6 +115,52 @@ aliciadata-vision/
 - Small shared helpers (device selection, seeding, path resolution, config loading, logging) live in `src/aliciadata_vision/utils/`. Do not create other new top-level packages without asking.
 - `.gitignore` must cover `data/`, `output/`, `.env`, `.venv/`, `__pycache__/`, `.ipynb_checkpoints/`, `.pytest_cache/`, `.ruff_cache/`, `.mypy_cache/`. You may edit `.gitignore` (it is not under `data/` or `output/`).
 - Entry points are run as modules (`uv run python -m aliciadata_vision.<subpackage>.<module> --config <path>`) or as `[project.scripts]` console scripts. No top-level ad-hoc scripts.
+
+---
+
+## Project scope (narrowed 2026-12-07)
+
+This is a personal CNN project on a dataset the human gathered, not an attempt to advance the state of the art. Its end product is one **"Methods and Results" blog post**. The scope is now what that post needs. The Hard Restrictions are unchanged.
+
+**Questions already answered** (frozen numbers and sources in `figures_and_tables/RESULTS_TABLE.md`; method and caveats in `docs/SYSTEM_ARCHITECTURE.md`, section 9):
+
+1. Can CNNs trained only on RDKit renders classify textbook photos? Baselines, small CNN, and ResNet-18 frozen / partial / full / scratch (stages B–D, with the seed vote, stage E).
+2. Does photo-like degradation during training close the synthetic-to-real gap? (F1)
+3. What does ImageNet pretraining buy as training data shrink, and how little data is enough? (F4 learning curves)
+4. Does the model attend to the ring? (F3 Grad-CAM)
+5. How robust are the models to test-time corruptions? (F2)
+
+**The post's outline** (the human writes it; the code and docs support it):
+
+1. The question, and why benzene is a good toy problem
+2. The data: ChEBI → RDKit renders (scaffold split, two depiction styles); the photo set and how it was labeled
+3. Method: leakage-safe splits, baselines, ResNet-18 regimes, degradation, statistics
+4. Results: photo gap → degradation → learning curves → Grad-CAM → robustness
+5. What went wrong, and what the errors look like (error review)
+6. Limitations and what to try next
+7. Reproducing it (repository, tagged commit)
+
+**In scope from now on:**
+
+- Keeping `figures_and_tables/RESULTS_TABLE.md` correct: numbers only from the human's runs, each with its source file under `output/`.
+- The figures script `aliciadata_vision.evaluation.blog_figures` (config `configs/figures/blog.yaml`). It reads existing outputs and writes the post's figures and `FIGURES.md` to `figures_and_tables/`. Claude edits the code; the human runs it. Figures of the textbook photos are the human's decision (copyright); default to synthetic images.
+- Support for the error review (outline item 5): reading the human's `reviews/photo_errors.csv` (shared by the two full fine-tuning votes; Claude wrote it once as a blank template on 2026-12-07, and only the human edits it from then on) and tabulating categories with `aliciadata_vision.evaluation.error_review`, as in §10.
+- The limitations summary, `figures_and_tables/LIMITATIONS.md`, which collects the caveats already in the docs. Keep it in step with them; it adds no results of its own.
+- Documentation cleanup: remove stale "(planned)" markers, resolve or remove `TODO(human)` placeholders with the human, keep CI green.
+- Small corrections or re-runs needed to make a quoted number right.
+
+**Out of scope unless the human reopens it** (the rest of this file describes them as design goals; read those parts as a wishlist, not a to-do list):
+
+- per-family degradation ablation and render-time randomization ablations;
+- a held-out scaffold-family test, a second renderer, other unseen-style distribution shifts;
+- attribution methods other than Grad-CAM;
+- other backbones, more learning-curve regimes, hyperparameter tuning per training-set size;
+- few-shot fine-tuning on photos, threshold calibration, or any other use of the photos for training;
+- new subpackages or dependencies.
+
+Do not start these or propose them unprompted. If one comes up as a natural "what to try next" item, mention it in one line, for the post's outline item 6.
+
+The scientific and engineering rules in the rest of this file still apply to any code, config, test, or doc that is touched.
 
 ---
 
@@ -256,10 +307,11 @@ Report degradation curves (metric vs severity), not just a single number. Traini
 
 **Audience priority: data/ML science first, engineering second.** Write for a reader who cares first about experimental validity and second about code quality.
 
-- **`README.md`** — opens with a **~300-word abstract** that speaks to both scientific and engineering readers: the problem, why a "simple" task is a good testbed for data-constrained scientific imaging, the synthetic-to-real design (training on RDKit-generated diagrams, evaluating on ~400 photographs from old textbooks, labeled by the human sorting them into class folders before any model was trained), the three pillars (transfer learning, robustness, interpretability), the rigor measures (leakage-controlled splits, baselines, multi-seed statistics, quantitative interpretability), and the engineering stack (PyTorch 2.14, uv, config-driven experiments, CI). Then: a short quick-start pointing to `docs/INSTALLATION_AND_EXECUTION.md`, a pointer to `docs/SYSTEM_ARCHITECTURE.md`, and a link to the **"Methods and Results"** article on the author's blog. That article does not exist yet: use a clearly marked placeholder link (`<!-- TODO(human): add blog URL -->`) and do not invent a URL or summarize results.
+- **`README.md`** — opens with a **~300-word abstract** that speaks to both scientific and engineering readers: the problem, why a "simple" task is a good testbed for data-constrained scientific imaging, the synthetic-to-real design (training on RDKit-generated diagrams, evaluating on ~400 photographs from old textbooks, labeled by the human sorting them into class folders before any model was trained), the three pillars (transfer learning, robustness, interpretability), the rigor measures (leakage-controlled splits, baselines, multi-seed statistics, quantitative interpretability), and the engineering stack (PyTorch 2.14, uv, config-driven experiments, CI). Then: a short quick-start pointing to `docs/INSTALLATION_AND_EXECUTION.md`, a pointer to `docs/SYSTEM_ARCHITECTURE.md`, and a link to the **"Methods and Results"** article on the author's blog. Use only the URL the human supplies; never invent one. The abstract quotes one headline result (the F4 primary comparison) and points to `docs/SYSTEM_ARCHITECTURE.md` for the rest; keep it at about 300 words.
 - **`docs/INSTALLATION_AND_EXECUTION.md`** — how to obtain the source molecule data (source, license, and download/retrieval steps), install `uv`, `uv sync`, generate the synthetic dataset, run training/evaluation for each experiment config, run tests, and where outputs appear. All commands use `uv run`. It must also describe the textbook photo set: where it goes (`data/textbook_photos/`), the required path and file-naming conventions for each class, the list of source textbooks, how the photos were captured and labeled (to be written or confirmed by the human), and the fact that the photographs are probably not redistributable because the textbook content is under copyright. Do not suggest committing or publishing them; the docs explain how someone could assemble a comparable set instead.
 - **`docs/SYSTEM_ARCHITECTURE.md`** — how `data` → `models` → `training` → `evaluation` fit together, including the separate synthetic and photo data paths and where they share preprocessing; config schema; the labeling definition and its edge-case decisions; the splitting strategy; the photo ground truth and error-review workflow (§10); run-directory layout under `output/`; extension points (adding a backbone, a corruption, an attribution method). A Mermaid diagram of the pipeline is welcome.
-- Results and interpretation belong in the blog article, not in these docs (see Hard Restriction 9).
+- **`figures_and_tables/RESULTS_TABLE.md`** — the frozen numbers the blog post quotes, each with its source file under `output/`. Numbers only, no interpretation.
+- Full interpretation belongs in the blog article. `docs/SYSTEM_ARCHITECTURE.md`, section 9, records each stage's results with method notes and caveats. Every number in any doc must come from a run the human performed (Hard Restriction 9).
 - When code changes alter behavior described in docs, update the docs in the same change.
 
 ---

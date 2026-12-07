@@ -1,0 +1,71 @@
+# Figures for the "Methods and Results" blog post, written to figures_and_tables/ (a
+# committed folder). Schema: aliciadata_vision.evaluation.blog_figures.BlogFiguresConfig.
+#
+# The script reads existing outputs under output/ and the synthetic renders under data/;
+# it trains and scores nothing. No figure shows a textbook photograph: showing them is the
+# human's decision (copyright). Every mapping below is "output name: label in the figure",
+# drawn in the order listed.
+
+name: blog_v1
+out_dir: figures_and_tables
+dpi: 200
+seed: 0
+
+# Synthetic examples (figures 1 and 2): drawn at random, with the seed above, from the
+# TRAINING split, per class and aromatic depiction style.
+data_config: configs/data/default.yaml
+preprocess_config: configs/preprocess/default.yaml
+degradation_config: configs/augment/photo_degradation.yaml
+examples_per_cell: 2
+degraded_draws: 3
+
+# Figure 3: balanced accuracy on the synthetic test split and on the photos.
+baseline_evaluation: baselines_chebi_v2
+baselines:
+  dummy_most_frequent: Majority class
+  logreg_pixels: "Logistic regression, pixels"
+  logreg_hog: "Logistic regression, HOG"
+  hgb_hog: "Gradient boosting, HOG"
+cnn_experiments:
+  small_cnn_mixed: "Small CNN, from scratch"
+  resnet18_frozen_mixed: "ResNet-18, frozen"
+  resnet18_partial_mixed: "ResNet-18, partial fine-tuning"
+  resnet18_full_mixed: "ResNet-18, full fine-tuning"
+  resnet18_scratch_mixed: "ResNet-18, from scratch"
+  resnet18_full_mixed_degrade: "ResNet-18, full fine-tuning + degradation"
+
+# Figure 4: photo confusion matrices of the 5-seed majority votes.
+vote_experiments:
+  resnet18_frozen_mixed: Frozen
+  resnet18_partial_mixed: Partial
+  resnet18_full_mixed: Full
+  resnet18_scratch_mixed: Scratch
+  resnet18_full_mixed_degrade: Full + degradation
+
+# Figure 5: learning curves (stage F4).
+learning_curve: resnet18_v1
+learning_curve_regimes:
+  pretrained_full: "Pretrained, full fine-tuning"
+  scratch: From scratch
+  pretrained_full_degrade: "Pretrained, full fine-tuning + degradation"
+
+# Figures 6 and 7: Grad-CAM (stage F3). Figure 7 copies the attribution stage's synthetic
+# contact sheets (test positives; their selection rule is in docs/SYSTEM_ARCHITECTURE.md).
+attribution: gradcam_full_degradation
+attribution_experiments:
+  resnet18_full_mixed: Full fine-tuning
+  resnet18_full_mixed_degrade: Full fine-tuning + degradation
+
+# Figures 8 and 9: robustness to test-time corruptions (stage F2).
+robustness: corruptions_v1
+robustness_experiments:
+  resnet18_full_mixed: Full fine-tuning
+  resnet18_full_mixed_degrade: Full fine-tuning + degradation
+
+# Figure 10 and ERROR_REVIEW.md: the photo errors of these majority votes, by the error
+# category the human recorded in the review file (read only; CLAUDE.md section 10). The
+# first experiment is the reference for the "fixed / wrong in both / new" table.
+review_file: reviews/photo_errors.csv
+review_experiments:
+  resnet18_full_mixed: Full fine-tuning
+  resnet18_full_mixed_degrade: Full fine-tuning + degradation

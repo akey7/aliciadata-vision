@@ -371,9 +371,21 @@ afterwards. To look at the errors, run the majority vote (section 4, "Majority v
 contact sheets") and open its contact sheets. Optionally, record why photos were
 misclassified in `reviews/<experiment>_vote.csv` at the repository root (create the folder
 the first time), with the columns `image_id`, `error_category` (empty, or `caption_text`,
-`unusual_depiction`, `label_ambiguous`, `poor_photo_quality` or `other`) and `notes`; only
-the photos you annotate need a row. The file is yours: code only reads it, and re-running
-the vote with `--overwrite` counts the categories. Full description:
+`unusual_depiction`, `label_ambiguous`, `poor_photo_quality`, `other`, `close_up_scale` or
+`ring_adjacent_label`) and `notes`; only the photos you annotate need a row. The file is
+yours: code only reads it, and re-running the vote with `--overwrite` counts the categories.
+
+For the blog post, the errors of the two full fine-tuning votes (with and without
+degradation) are categorized once, in the shared file `reviews/photo_errors.csv`. It lists
+every photo that either vote got wrong. Fill in `error_category` (and `notes` if useful)
+while looking at the vote contact sheets, then redraw the error-review outputs:
+
+```bash
+uv run python -m aliciadata_vision.evaluation.blog_figures --config configs/figures/blog.yaml --only error_review --overwrite
+```
+
+This writes `figures_and_tables/fig10_error_categories.png` and
+`figures_and_tables/ERROR_REVIEW.md`. Full description:
 [SYSTEM_ARCHITECTURE.md, section 10](SYSTEM_ARCHITECTURE.md#10-photo-ground-truth-and-error-review).
 
 ---
@@ -656,6 +668,31 @@ This writes `output/learning_curves/resnet18_v1/`:
 Cost: 75 training runs (15 configs x 5 seeds). With the per-epoch step floor, each costs
 about as much as a full-data run of its regime. The summary step refuses to replace earlier
 results unless you add `--overwrite`.
+
+### Figures for the blog post
+
+The script `src/aliciadata_vision/evaluation/blog_figures.py` draws the figures for the
+"Methods and Results" post from results that already exist. It trains and scores nothing;
+it reads `output/` and a few synthetic renders under `data/`. It needs the outputs of every
+stage above: the evaluations, majority votes, learning curves, Grad-CAM, and robustness.
+It writes to `figures_and_tables/`, the folder that is committed to the repository, not to
+`output/`. The labels, the experiments drawn, and the random seed for the examples are set
+in `configs/figures/blog.yaml`.
+
+```bash
+uv run python -m aliciadata_vision.evaluation.blog_figures --config configs/figures/blog.yaml
+```
+
+This writes `fig01_*.png` to `fig09_*.png` and `FIGURES.md`, plus the error-review outputs
+(`fig10_error_categories.png`, `ERROR_REVIEW.md`; section 3.4) from `reviews/photo_errors.csv`. `FIGURES.md` lists each
+figure, what it shows, and the files it was drawn from. No figure shows a textbook
+photograph. The photo results appear only as numbers, because publishing the photos is a
+copyright decision. Figure 2 runs the stage F1 degradation on the CPU, so the `kornia`
+dependency of training is needed.
+
+Existing figures are not replaced unless you add `--overwrite`. To redraw some figures
+only, add, for example, `--only gap learning_curves`. `FIGURES.md` is rewritten only when
+every figure is drawn.
 
 ### Outputs
 
