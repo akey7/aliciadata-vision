@@ -2005,7 +2005,57 @@ regime differences at each size (Holm-adjusted within each dataset).
 **Cost.** 15 new experiments x 5 seeds = 75 runs. With the step floor, each run costs
 about as much as a full-data run of the same regime, plus validation once per epoch.
 
-**Results.** <!-- TODO(human): insert results from output/learning_curves/resnet18_v1/ (primary.json, points.csv, gap.csv) after the runs. -->
+**Results** (`output/learning_curves/resnet18_v1/`, 75 new runs, 2026-12-07; photo set v2).
+
+*Primary:* pretrained full fine-tuning minus scratch, synthetic test balanced accuracy
+averaged over the six sizes: **+0.154** (95% CI 0.143–0.164, p < 0.001; 0.858 vs 0.704).
+
+Seed-mean balanced accuracy (photo ROC-AUC from the logits in brackets):
+
+| Molecules per class | 50 | 100 | 250 | 500 | 1,000 | 1,960 |
+|---|---|---|---|---|---|---|
+| Test: pretrained full | 0.742 | 0.782 | 0.824 | 0.900 | 0.933 | 0.965 |
+| Test: scratch | 0.535 | 0.537 | 0.593 | 0.709 | 0.890 | 0.957 |
+| Test: pretrained + degradation | 0.738 | 0.803 | 0.885 | 0.924 | 0.956 | 0.971 |
+| Pretrained minus scratch (test) | +0.207 | +0.245 | +0.231 | +0.190 | +0.043 | +0.008 |
+| Photos: pretrained full | 0.495 (0.52) | 0.574 (0.70) | 0.501 (0.67) | 0.539 (0.71) | 0.580 (0.77) | 0.718 (0.85) |
+| Photos: scratch | 0.500 (0.56) | 0.500 (0.58) | 0.501 (0.55) | 0.500 (0.47) | 0.515 (0.59) | 0.504 (0.59) |
+| Photos: pretrained + degradation | 0.562 (0.58) | 0.649 (0.72) | 0.789 (0.89) | 0.856 (0.96) | 0.834 (0.97) | 0.876 (0.97) |
+
+*Reading (everything after the primary is exploratory):*
+- **Pretraining matters most when data are scarce.** The advantage is +0.19 to +0.25 up
+  to 500 molecules per class, then +0.04 at 1,000 and +0.008 at the full set (CI
+  0.001–0.015). Scratch is near chance up to 250 per class (best epochs 1–20, validation
+  balanced accuracy 0.53–0.62) and catches up between 500 and 1,000.
+- **Degradation training also helps on the synthetic test** at 100–1,000 molecules per
+  class (+0.02 to +0.06 over pretrained full, every CI excluding 0). It acts as a
+  regularizer there, not only as photo realism. At 50 per class the two are equal.
+- **Without degradation, the photos stay near chance at every size below the full set.**
+  Most seeds call nearly every photo "benzene" (for example, at 250 per class four seeds
+  predict class 1 for all 396 photos). Photo ROC-AUC (0.67–0.77) is well above balanced
+  accuracy, so the ranking partly transfers but the 0.5 threshold does not. The
+  threshold is not tuned on photos (section 2).
+- **With degradation, 250 molecules per class already beat full-data training without
+  it on the photos** (0.789 vs 0.718), and 500 per class reaches 0.856, close to the
+  full-data 0.876. Photo ROC-AUC is 0.96–0.97 from 500 per class up.
+- **The gap is not comparable across regimes where the test score is near chance.**
+  Scratch's small gap at 50–250 per class (0.03–0.09) is a floor effect: both scores are
+  near 0.5. Pretrained full's gap is 0.21–0.36 at every size; with degradation it falls
+  from 0.18 at 50 per class to 0.07–0.12 from 250 up.
+
+*Cautions.*
+- **Photo results vary widely between seeds without degradation** (seed SD up to 0.13 at
+  100–1,960 per class; for example 0.50 to 0.73 at 1,000). The image-bootstrap CIs cover
+  photo sampling only, not this seed variation, so differences of a few points between
+  sizes, such as the degradation curve's dip from 500 to 1,000 per class (0.856 to 0.834,
+  seed SD 0.03–0.04), should not be read as real.
+- **One hyperparameter setting for every size.** Every point reuses the full-data
+  learning rate and schedule. Scratch at 50–250 per class may be partly an optimization
+  failure that per-size tuning (on validation data) could reduce, so the primary
+  difference is "with these settings". The pretrained regimes need no such tuning to
+  learn at 50 per class.
+- **Every run stopped early**, and the step floor worked as intended: 2,400–6,400
+  optimizer steps per run at every size, against 3,200–6,400 for the full-data runs.
 
 **Limitations.**
 - **One subset per size:** the nested subsets are one seeded draw (`subset_rank`); seeds
