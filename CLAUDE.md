@@ -91,6 +91,7 @@ aliciadata-vision/
 │   └── SYSTEM_ARCHITECTURE.md         # How the various modules work together
 ├── figures_and_tables/         # Committed figures and tables for the blog post (public)
 │   ├── RESULTS_TABLE.md        # Frozen numbers for the blog post, with sources
+│   ├── LIMITATIONS.md          # Caveats collected from the docs, for the post
 │   └── fig*.png, FIGURES.md    # Written by aliciadata_vision.evaluation.blog_figures
 ├── src/
 │   └── aliciadata_vision/
@@ -143,7 +144,7 @@ This is a personal CNN project on a dataset the human gathered, not an attempt t
 - Keeping `figures_and_tables/RESULTS_TABLE.md` correct: numbers only from the human's runs, each with its source file under `output/`.
 - The figures script `aliciadata_vision.evaluation.blog_figures` (config `configs/figures/blog.yaml`). It reads existing outputs and writes the post's figures and `FIGURES.md` to `figures_and_tables/`. Claude edits the code; the human runs it. Figures of the textbook photos are the human's decision (copyright); default to synthetic images.
 - Support for the error review (outline item 5): reading the human's `reviews/<run id>.csv` and tabulating categories, as in §10.
-- A limitations summary that collects the caveats already in the docs.
+- The limitations summary, `figures_and_tables/LIMITATIONS.md`, which collects the caveats already in the docs. Keep it in step with them; it adds no results of its own.
 - Documentation cleanup: remove stale "(planned)" markers, resolve or remove `TODO(human)` placeholders with the human, keep CI green.
 - Small corrections or re-runs needed to make a quoted number right.
 

@@ -1,0 +1,135 @@
+# Limitations
+
+A summary for the "Methods and Results" post (outline item 6). It collects caveats that are
+already recorded in [docs/SYSTEM_ARCHITECTURE.md](../docs/SYSTEM_ARCHITECTURE.md), and adds
+no new results. The section numbers in brackets point to the full discussion. Numbers are
+in [RESULTS_TABLE.md](RESULTS_TABLE.md).
+
+## 1. The photo set
+
+- **One textbook, one camera.** All 396 photos come from McMurry's *Organic Chemistry*
+  (6th edition, 2003) and its study guide, and were taken with one camera. Book and era
+  cannot differ by class, but every photo result describes that book's drawing and print
+  style. Whether the findings carry over to other books, print processes, or cameras is
+  untested. [§9 stage F1, §15]
+- **One depiction convention.** Every photographed benzene ring is drawn with alternating
+  double bonds. The photos test only the Kekulé half of what the mixed-style models learned;
+  circle depictions are measured on synthetic images only. [§5, §15]
+- **Small sample.** With about 400 photos, a 95% CI on accuracy is roughly ±3–5 percentage
+  points. Small differences between models on the photos are usually not meaningful;
+  comparisons are paired, with CIs. [§15]
+- **Confounds can only be inspected, not measured.** Captions, crop, shadows, viewing angle,
+  focus, and paper tone are not recorded per photo. They are examined through Grad-CAM
+  overlays and contact sheets of the errors, not with statistics. [§15]
+- **Labels are a human reading.** Each photo's label is the class folder it was sorted into
+  before any model was trained, using the plain-language definition in §3. They are not
+  computed from structure. [§3, §15]
+- **One label correction, found through a model's error.** One photo (a steroid) was moved
+  to the no-benzene folder after it appeared as a false negative in the error review
+  (photo set v2). Mislabels that the models agree with are not looked for this way, so
+  corrections found like this tend to raise the reported scores. Every regime was
+  re-scored on v2. [§10, "Photo-set change log"]
+
+## 2. Where the photos influenced choices
+
+The photos were never used for training, early stopping, or tuning settings, and every
+photo evaluation is logged (`output/evaluation/photo_evaluations.csv`). Some choices about
+*what to try* were still made after seeing photo results:
+
+- **The degradation families were not chosen blind.** The photo diagnostics had already
+  shown a grey-level shift, which made the paper, lighting, and shadow families the obvious
+  ones to include. Their ranges come from the physics of printing and photography, but the
+  decision to include them came after seeing photo statistics. There was no "look but don't
+  score" photo subset. [§8, §9]
+- **The regime for the error review was chosen after its photo results were seen**
+  (ResNet-18 full fine-tuning). [§10, "Majority-vote results"]
+- **Many variants were scored on the same photos.** Each stage pre-declared one primary
+  comparison; everything else is exploratory. [§9]
+
+## 3. The synthetic data
+
+- **Some depiction cues remain.** Size and ring count are matched between classes; the
+  following are not, and results are broken down by them [§15]:
+  - *Circles:* in circle style, every positive has a circle, but a negative has one only if
+    it has an aromatic ring. Data version 2 weakens this cue but does not remove it.
+  - *Number of circles:* positives often have several benzene rings.
+  - *Heteroatom labels:* negatives carry more O, N, and S labels, so text density differs by
+    class.
+- **Stereo bonds are not drawn.** This removes a class cue (stereocentre-rich negatives),
+  but textbook diagrams with wedges are slightly out of distribution. [§15]
+- **One renderer, one drawing convention per style.** Images come from RDKit only; in circle
+  style each ring of a fused system gets its own circle; Kekulé style uses RDKit's chosen
+  Kekulé structure. [§15]
+- **Single-ring molecules are split per molecule.** Under the scaffold split, molecules with
+  exactly one ring are not grouped by scaffold (otherwise all simple substituted benzenes
+  would land in training). Close analogues such as toluene and ethylbenzene can therefore
+  fall in different splits, which makes single-ring cases somewhat easier. [§4]
+
+## 4. Experimental design
+
+- **One backbone.** Only ResNet-18 (plus a small CNN) was compared. Degradation was tried
+  with full fine-tuning only; whether it helps the frozen, partial, or from-scratch regimes
+  is untested. [§9 stage F1]
+- **The degradation families were switched on together.** The experiment does not show
+  which of the nine families help. [§9 stage F1]
+- **Bleed-through can put a faint ring on a negative.** The show-through image is another
+  training image chosen regardless of class, so a no-benzene image can show a faint,
+  mirrored benzene ring (visible in fig02). The label stays that of the drawn molecule, as
+  on a real page. How often this happens, and whether it matters, was not measured.
+  [§9 stage F1]
+- **Seed variation is large without degradation.** Photo balanced accuracy varies widely
+  between seeds (for example, full fine-tuning's seed SD in RESULTS_TABLE.md §3). Several
+  bootstrap CIs (learning curves, Grad-CAM) resample images or molecules only, not seeds, so
+  seed spread is the better guide to stability. [§9]
+- **Learning curves, with these settings.** Every training-set size reuses the full-data
+  learning rate and schedule; training from scratch at small sizes may partly be an
+  optimization failure that per-size tuning could reduce. Each size is one seeded draw of
+  molecules, so variation between draws is not measured. Checkpoint selection uses the full
+  validation set at every size, more labelled data than a truly data-constrained project
+  would have. [§9 stage F4]
+- **A fixed 0.5 threshold.** The threshold may not be tuned on photos, so several models
+  rank photos far better (ROC-AUC) than they classify them (balanced accuracy). The gap is
+  a calibration problem the project deliberately leaves unsolved. [§9]
+- **Small gaps can be a floor effect.** A model near chance on the synthetic test set has
+  little to lose on the photos; the synthetic-to-real gap is informative only for models well
+  above chance. [§9]
+
+## 5. Interpretability
+
+- **One method, coarse maps.** Grad-CAM only, on a 7 × 7 grid at 224 px (about one ring per
+  cell): the scores show which region drove the decision, not which bonds. No second
+  attribution method cross-checks it. [§9 stage F3]
+- **Photo findings are qualitative.** There are no ring masks for the photos, so ring-based
+  scores exist for synthetic images only; the photo maps are seed means. [§9 stage F3]
+- **The "ring-adjacent label" shortcut is a hypothesis.** False-positive peaks on substituent
+  labels suggest it, but it was not measured. [§9 stage F3]
+
+## 6. Robustness
+
+- **Single corruptions.** Each corruption is applied alone, while photos combine several
+  effects at once. [§9 stage F2]
+- **Some severities destroy the label.** Line thickening at 3–5 px fills the rings into
+  solid blobs, so those levels test illegible drawings, not robustness. [§9 stage F2]
+- **No distribution-shift tests.** An unseen depiction style, a held-out scaffold family,
+  and a second renderer were not tested. [§9 stage F2]
+- **Robustness vs photo accuracy rests on six models**, so that correlation is
+  exploratory. [§9 stage F2]
+
+## 7. Reproducibility
+
+- Pixel output of the renders can differ slightly between operating systems (font
+  anti-aliasing), so determinism holds on one machine and RDKit build. Some CUDA kernels are
+  not bitwise deterministic; a seed reproduces a run exactly on CPU. [§8, §15]
+- The textbook photographs are copyrighted and not distributed; reproducing the photo
+  results needs a comparable photo set (docs/INSTALLATION_AND_EXECUTION.md, §3.4).
+
+## What to try next (one line each)
+
+- Leave-one-family-out ablation of the degradation.
+- A second photo set from other books, eras, and cameras, including circle depictions.
+- Photo-domain adaptation as a declared experiment with its own photo split: few-shot
+  fine-tuning or threshold calibration.
+- Other backbones, and degradation with the frozen and partial regimes.
+- Per-size hyperparameter tuning and several subset draws for the learning curves.
+- A held-out scaffold family and a second renderer.
+- A second attribution method, and ring boxes on the photos for quantitative photo scores.

@@ -1033,6 +1033,13 @@ Limitations of this result:
   within the set.
 - **One network and regime.** Only ResNet-18 full fine-tuning was trained with
   degradation. Whether it helps the frozen, partial, or from-scratch regimes is untested.
+- **Bleed-through can show a ring on a negative.** The bleed-through donor is another image
+  of the batch, chosen regardless of class (so that faint rings are not tied to one class).
+  A negative can therefore show a faint, mirrored benzene ring from a positive donor. The
+  blog figure of degradation examples shows this in two draws (2026-12-07). Settings in
+  `configs/augment/photo_degradation.yaml`: applied with probability 0.2, darkening
+  0.05–0.2. The label stays that of the drawn molecule, as on a real page with show-through.
+  How often this happens in training, and whether it affects the models, was not measured.
 - **Selection of the base regime used the photos.** Full fine-tuning was chosen as the base
   for F1 after its photo results were known (section 10). The primary comparison is still
   paired and pre-declared, but the regime choice was not blind.
@@ -2463,6 +2470,9 @@ textbook photograph.
 ---
 
 ## 15. Known limitations
+
+A summary of these and of the per-stage limitations in section 9, written for the blog post,
+is in [figures_and_tables/LIMITATIONS.md](../figures_and_tables/LIMITATIONS.md).
 
 - **The photos test one depiction convention.** All photos use alternating double bonds, so
   photo-set results say nothing about how a model handles circle depictions; that is
