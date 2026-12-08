@@ -1,9 +1,10 @@
 # System Architecture
 
-How the parts of AliciaData Vision fit together. Most of the code is not written yet. This
-document records the intended design, and sections marked **(planned)** will be updated as
-the code lands. It describes methods only; results belong in the blog article linked from the
-README.
+How the parts of AliciaData Vision fit together. Every stage described here is implemented.
+Section 9 records each stage's results with method notes and caveats; the frozen numbers
+quoted in the blog post are in
+[figures_and_tables/RESULTS_TABLE.md](../figures_and_tables/RESULTS_TABLE.md), and the
+interpretation belongs in the blog article linked from the README.
 
 ---
 
@@ -89,7 +90,7 @@ hexagon.
 
 Otherwise the diagram is **negative (label 0)**.
 
-### In code (synthetic data) (planned)
+### In code (synthetic data)
 
 - The label is an explicit, versioned **SMARTS** query run with RDKit on the source molecule
   (never on the image), after sanitization and aromaticity perception with **RDKit's default
@@ -142,7 +143,7 @@ Every decided case gets a unit test.
 
 ---
 
-## 4. Synthetic data pipeline (planned)
+## 4. Synthetic data pipeline
 
 1. **Load** source molecule records from `data/raw/`: ChEBI 3-star entries
    (`chebi_lite_3_stars.sdf.gz`), checked against the SHA-256 recorded in the config.
@@ -292,9 +293,9 @@ Every decided case gets a unit test.
    **Learning curves** use nested subsets of the training split. Each training molecule has
    a seeded random `subset_rank` per class; the subset of size *n* is the molecules with
    rank below *n*, so each smaller subset is contained in every larger one. Validation and
-   test sets stay the same for every point. Planned sizes per class: 50, 100, 250, 500,
-   1,000, and all (about 1,960 with 2,800 per class in data version 2). These sizes will live
-   in the experiment configs.
+   test sets stay the same for every point. Sizes per class: 50, 100, 250, 500, 1,000, and
+   all (about 1,960 with 2,800 per class in data version 2), set in the experiment configs
+   (section 9, "Learning curves").
 
    *Stage 3 is implemented in `aliciadata_vision.data.split_molecules`.*
 8. **Render** each molecule `render.renders_per_molecule` times (2 by default) with RDKit's
@@ -405,7 +406,7 @@ splitting.
 
 ---
 
-## 5. Photo data pipeline (implemented)
+## 5. Photo data pipeline
 
 `aliciadata_vision.data.photos.index_photos` walks `data/textbook_photos/` and builds an
 in-memory pandas DataFrame:
@@ -449,7 +450,7 @@ results.
 
 ---
 
-## 6. Shared preprocessing (implemented)
+## 6. Shared preprocessing
 
 Synthetic and photo images go through the same deterministic, config-driven steps
 (`aliciadata_vision.data.preprocess.Preprocessor`, settings in
@@ -509,9 +510,10 @@ Training-time augmentation is separate from preprocessing and is switchable per 
 each can be ablated:
 
 - **Domain randomization** (at render time, implemented in stage 4): see below.
-- **Photo-realistic degradation** (at training time, planned): paper texture and tint, uneven
-  lighting, perspective warp, blur, sensor noise, JPEG compression, halftone, bleed-through,
-  distractor text.
+- **Photo-like degradation** (at training time, stage F1): paper texture and tint, uneven
+  lighting, shadows, perspective warp, blur, sensor noise, JPEG compression, bleed-through,
+  and distractor text. Halftone screens are not imitated. See section 8, "Photo-like
+  degradation".
 
 ### Render-time domain randomization
 
@@ -580,11 +582,12 @@ photo-set performance or at the photos:
 No "look but don't score" photo subset was used. Translation, blur, noise, and paper effects
 belong to training-time degradation, not to rendering.
 
-<!-- TODO(human): state how the training-time degradation parameters are justified when that stage is built. -->
+How the training-time degradation ranges were chosen, and the caveat that goes with them,
+is in section 8, "Photo-like degradation".
 
 ---
 
-## 7. Models (planned)
+## 7. Models
 
 - **Baselines (decided 2026-12-04):**
   1. a dummy classifier that always predicts the majority class (a stratified,
@@ -743,7 +746,7 @@ belong to training-time degradation, not to rendering.
 
 ---
 
-## 8. Training (planned)
+## 8. Training
 
 A plain-PyTorch loop: per-epoch train and validate, early stopping on a validation metric,
 LR scheduling, optional gradient clipping, and mixed precision where the device supports it.
@@ -1046,7 +1049,7 @@ Limitations of this result:
 
 ---
 
-## 9. Evaluation (planned)
+## 9. Evaluation
 
 > **Photo-set version.** Photo results in this section and in section 8 dated before
 > 2026-12-06 use photo set v1 (198 / 198). One photo was moved to the other class folder
@@ -1149,7 +1152,7 @@ letter in this hexagon": a model could learn "any heterocycle → negative". Tha
 at evaluation by reporting positives with and without ring heteroatoms separately
 (section 4, step 6, evaluation rules).
 
-### Evaluation of frozen models (implemented for the classical baselines)
+### Evaluation of frozen models
 
 `aliciadata_vision.evaluation.metrics` holds the metric functions, and
 `aliciadata_vision.evaluation.evaluate` scores frozen models **once** on the synthetic test
@@ -2297,8 +2300,10 @@ What these results support:
   vote, against 0.45 for scratch.
 - **Caveat on the choice of regime.** Full fine-tuning was chosen for the error review after
   its photo results had been seen (see "Which experiments" above). The contact sheets of its
-  74 false positives and 5 false negatives are the input to the error review; error
-  categories, if the human records them, will be added here.
+  74 false positives and 5 false negatives (photo set v1) were the input to the error
+  review. The human's categories, for photo set v2 and covering degradation too, are
+  tabulated under "Optional error categories" below and in
+  `figures_and_tables/ERROR_REVIEW.md`.
 
 ### Contact sheets
 
@@ -2366,7 +2371,7 @@ script still work, but the blog post uses the shared file.
 
 ---
 
-## 11. Configuration (planned)
+## 11. Configuration
 
 Experiments are defined by YAML files validated by Pydantic models:
 
@@ -2408,8 +2413,7 @@ sections. Unknown keys are errors, and loaded configs are immutable.
 
 ## 12. Run directory layout
 
-Implemented for the baselines and the CNNs (stages B–D1). Every folder is written only
-when the human runs the scripts.
+Every folder is written only when the human runs the scripts.
 
 ```
 output/
@@ -2482,8 +2486,11 @@ repository root (section 10). Grad-CAM overlays of the same photo selection are 
 written to `figures_and_tables/`, which is committed so that readers can see the figures
 next to the code. `aliciadata_vision.evaluation.blog_figures` (config
 `configs/figures/blog.yaml`) reads the folders above and writes `fig01_*.png` to
-`fig09_*.png`, plus `FIGURES.md`, which lists each figure's source files. The folder also
-holds `RESULTS_TABLE.md`, which the human keeps by hand. Synthetic examples are drawn at
+`fig09_*.png`, `fig10_error_categories.png` and `ERROR_REVIEW.md` (from the human's
+`reviews/photo_errors.csv`; section 10), plus `FIGURES.md`, which lists each figure's
+source files. The folder also holds `RESULTS_TABLE.md`, the frozen numbers with their
+sources, and `LIMITATIONS.md`, the caveats from this document collected for the post; both
+are kept by hand. Synthetic examples are drawn at
 random with a fixed seed from the training split, not picked by hand. No figure shows a
 textbook photograph.
 
@@ -2499,12 +2506,22 @@ textbook photograph.
 
 ---
 
-## 14. Extension points (planned)
+## 14. Extension points
 
-- **Add a backbone:** register it in `models/` with its expected input size and normalization.
-- **Add a corruption:** implement it in `evaluation/` as a function of image and severity.
-- **Add an attribution method:** wrap it in `evaluation/` so it returns a map of the same shape
-  as the existing methods, so localization scoring works unchanged.
+None of these is planned (see the "what to try next" list in
+`figures_and_tables/LIMITATIONS.md`); this is where each would go.
+
+- **Add a backbone:** extend `aliciadata_vision.models.networks` (a new `arch` value with
+  its torchvision weights in `_PRETRAINED_WEIGHTS`, and its frozen and partial layer sets),
+  and check that the shared preprocessing matches its expected input size and
+  normalization. For Grad-CAM, add its last convolutional stage to
+  `aliciadata_vision.evaluation.attribution.gradcam_layer`.
+- **Add a corruption:** add a kind, its severity limits (`_LIMITS`), and its branch in
+  `corrupt` in `aliciadata_vision.evaluation.corruptions`, then list it with its
+  severities in a robustness config.
+- **Add an attribution method:** return a map on the image grid, as `grad_cam` does. The
+  localization scores (`localization_scores`, `edge_mass`) take a generic mask, so they
+  work unchanged, including on photo masks if those are ever drawn.
 
 ---
 

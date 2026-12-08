@@ -1,8 +1,6 @@
 # Installation and Execution
 
 This guide covers installing the environment, obtaining the data, and running the pipeline.
-Sections marked **(planned)** describe code that is not written yet; their commands are
-placeholders and will change.
 
 All commands are run from the repository root. Every Python command goes through `uv run`.
 
@@ -201,7 +199,7 @@ It refuses to replace existing files unless you add `--overwrite`. After the fir
 **Stage 2: sample molecules.** Selects equal numbers of positives and negatives within
 each size and ring-count group, taking negatives with an aromatic ring first, then hard
 negatives (see
-[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#4-synthetic-data-pipeline-planned), step 6).
+[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#4-synthetic-data-pipeline), step 6).
 Needs stage 1's output for the same config:
 
 ```bash
@@ -222,7 +220,7 @@ Like stage 1, it refuses to replace existing files unless you add `--overwrite`.
 **The aromatic-negative fraction.** Both configs set
 `sampling.aromatic_negative_fraction: 0.65` (an exact share, not a minimum); the reasons, and why `default.yaml` uses
 2,800 molecules per class, are in
-[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#4-synthetic-data-pipeline-planned), step 6.
+[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#4-synthetic-data-pipeline), step 6.
 If you change `molecules_per_class` or the fraction, stage 2 stops with the most the strata
 allow when the fraction cannot be met; `aromatic_negative_fraction_max` in
 `sampling_summary.json` gives the same number for a successful run.
@@ -231,11 +229,11 @@ allow when the fraction cannot be met; `aromatic_negative_fraction_max` in
 `probe_heteroatoms_w3.yaml` are not datasets: run only stages 1 and 2 with them and read
 `capacity_by_molecules_per_class` and the per-class `n_heteroatoms` statistics in their
 `sampling_summary.json` (see
-[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#4-synthetic-data-pipeline-planned), step 6).
+[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#4-synthetic-data-pipeline), step 6).
 
 **Stage 3: split molecules.** Assigns each sampled molecule to train, validation or test
 (scaffold split by default; see
-[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#4-synthetic-data-pipeline-planned), step 7):
+[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#4-synthetic-data-pipeline), step 7):
 
 ```bash
 uv run python -m aliciadata_vision.data.split_molecules --config configs/data/dev.yaml
@@ -253,7 +251,7 @@ It refuses to replace existing files unless you add `--overwrite`.
 
 **Stage 4: render images.** Draws every split molecule as grayscale PNGs with recorded
 rendering parameters and ring positions (see
-[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#4-synthetic-data-pipeline-planned), steps
+[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#4-synthetic-data-pipeline), steps
 8–9, and section 6). Needs stages 2 and 3 for the same config, and the fonts from section
 3.2:
 
@@ -329,7 +327,7 @@ diagrams in general.
 - **Post-processing (by hand, before the photos go into `data/textbook_photos/`):**
   converted to grayscale, so coloured text in the figures cannot be learned as a feature,
   and levels adjusted for consistent contrast. This removes the colour cast of natural
-  light. See [SYSTEM_ARCHITECTURE.md, section 6](SYSTEM_ARCHITECTURE.md#6-shared-preprocessing-planned).
+  light. See [SYSTEM_ARCHITECTURE.md, section 6](SYSTEM_ARCHITECTURE.md#6-shared-preprocessing).
 - **Cropping:** one molecule per image.
 - **Labeling:** by hand, by the project author, using the label definition above. Each
   photo's label is the class folder it was sorted into. One person labeled the set, and no
@@ -390,7 +388,7 @@ This writes `figures_and_tables/fig10_error_categories.png` and
 
 ---
 
-## 4. Running experiments (planned)
+## 4. Running experiments
 
 Every run is defined by a YAML config in `configs/`. Runs write their outputs to a run
 directory under `output/`.
@@ -399,7 +397,7 @@ directory under `output/`.
 
 Measures how well drawing properties alone (atom-label count, circles, aromatic rings,
 ink, scale) predict the label, fitted on train and scored on validation (see
-[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#9-evaluation-planned)). Needs stage 4's
+[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#9-evaluation)). Needs stage 4's
 `image_metadata.csv` for the same data config. Heteroatom counts inside and outside rings
 are derived from its `smiles` column at run time, so nothing needs re-rendering:
 
@@ -416,7 +414,7 @@ provenance). It refuses to replace earlier results unless you add `--overwrite`;
 
 Fits the dummy, logistic-regression, and gradient-boosting baselines on the synthetic
 train split. Each one's hyperparameters are chosen on validation (see
-[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#7-models-planned), section 7). Needs the
+[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#7-models), section 7). Needs the
 rendered dataset named by the experiment config's `data_config`:
 
 ```bash
@@ -438,7 +436,7 @@ HOG features takes several more.
 
 Run this once, after the baselines are fitted. It scores the frozen models on the
 synthetic test split and the textbook photos (see
-[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#9-evaluation-planned), section 9):
+[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#9-evaluation), section 9):
 
 ```bash
 uv run python -m aliciadata_vision.evaluation.evaluate --experiment configs/experiment/baselines.yaml --photos configs/photos/textbook.yaml
@@ -463,7 +461,7 @@ metadata changed after the baselines were fitted; refit them first in that case.
 Trains the small CNN from scratch, once per seed (5 seeds), on the synthetic train split,
 with early stopping on validation. It uses the GPU if one is available (CUDA, then MPS,
 then CPU). There is one config per depiction-style condition (see
-[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#8-training-planned), section 8). Mixed is
+[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#8-training), section 8). Mixed is
 the primary condition:
 
 ```bash
@@ -510,14 +508,14 @@ uv run python -m aliciadata_vision.evaluation.photo_diagnostics --experiment con
 ```
 
 It writes `output/evaluation/<experiment name>/diagnostics/` (see
-[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#9-evaluation-planned), "Logits and the
+[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#9-evaluation), "Logits and the
 photo diagnostic"). Add `--overwrite` to replace earlier diagnostics.
 
 ### ResNet-18 transfer learning (stage D2)
 
 Four regimes of ImageNet-pretrained ResNet-18: frozen backbone + linear head, partial
 fine-tuning, full fine-tuning, and random initialization (see
-[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#7-models-planned), "Transfer learning").
+[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#7-models), "Transfer learning").
 The first pretrained run downloads torchvision's ImageNet weights (about 45 MB) into
 torchvision's cache (`TORCH_HOME`, by default `~/.cache/torch`); later runs and evaluation
 reuse it. Train each regime (5 seeds each):
@@ -562,7 +560,7 @@ for example after writing a review file.
 
 ResNet-18 full fine-tuning trained with photo-like degradation of the training images
 (`configs/augment/photo_degradation.yaml`; see
-[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#8-training-planned), "Photo-like
+[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#8-training), "Photo-like
 degradation"). The degradation runs on the training device through
 [Kornia](https://kornia.readthedocs.io/), a project dependency installed by `uv sync`. The
 config also sets `cache_images: true`: every training and validation image is prepared once
@@ -582,7 +580,7 @@ checkpoints of `resnet18_full_mixed` (degradation off), which must already exist
 ### Grad-CAM interpretability (stage F3)
 
 Explain ResNet-18 full fine-tuning with degradation off and on, all seeds (see
-[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#9-evaluation-planned), "Interpretability").
+[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#9-evaluation), "Interpretability").
 Both experiments must already be trained, evaluated, and majority-voted:
 
 ```bash
@@ -600,7 +598,7 @@ This writes `output/attribution/gradcam_full_degradation/`:
 
 Scores the six trained regimes on the synthetic test split, clean and under 14 corruptions
 at several severities, without retraining (see
-[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#9-evaluation-planned), "Robustness to
+[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#9-evaluation), "Robustness to
 test-time corruptions"). Every experiment in the config must already be trained. Their
 photo evaluations are read, if present, for an exploratory comparison; the photos
 themselves are not used.
@@ -627,7 +625,7 @@ unless you add `--overwrite`.
 
 Trains three ResNet-18 regimes (pretrained full fine-tuning, from scratch, pretrained with
 photo-like degradation) on 50, 100, 250, 500 and 1,000 training molecules per class (see
-[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#9-evaluation-planned), "Learning curves").
+[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#9-evaluation), "Learning curves").
 The full-data point of each curve is the existing experiment (`resnet18_full_mixed`,
 `resnet18_scratch_mixed`, `resnet18_full_mixed_degrade`), so it must already be trained and
 evaluated on the current photo set.
