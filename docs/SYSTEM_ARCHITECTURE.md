@@ -1733,33 +1733,38 @@ categories recorded by the human.
   A few peaks sit on caption text.
 - **False positives without degradation (74):** the maps are broader, and often spread
   over text bands or the top of the photo.
-- **Photo `edge_mass` by vote outcome** (`summary_photos.csv`, re-run 2026-12-06):
+- **Photo `edge_mass` by vote outcome** (photo set v2;
+  `output/attribution/gradcam_full_degradation/summary_photos.csv`). Under v1 one photo
+  sat in different cells (Off: TP 193, FP 74; On: FN 8, TN 163); moving it to the
+  no-benzene folder changed only the FP mean without degradation (0.48 → 0.47).
 
   | Outcome | Off: n | Off: mean (median) | On: n | On: mean (median) |
   |---|---|---|---|---|
-  | TP | 193 | 0.38 (0.40) | 190 | 0.28 (0.28) |
-  | FP | 74 | 0.48 (0.47) | 35 | 0.40 (0.40) |
-  | FN | 5 | 0.55 (0.56) | 8 | 0.31 (0.32) |
-  | TN | 124 | 0.61 (0.61) | 163 | 0.59 (0.59) |
+  | TP | 192 | 0.38 (0.40) | 190 | 0.28 (0.28) |
+  | FP | 75 | 0.47 (0.47) | 35 | 0.40 (0.40) |
+  | FN | 5 | 0.55 (0.56) | 7 | 0.31 (0.32) |
+  | TN | 124 | 0.61 (0.61) | 164 | 0.59 (0.59) |
   | All | 396 | 0.47 (0.47) | 396 | 0.41 (0.38) |
 
   - **Chance level:** the border band covers 0.515 of the image.
-  - **Empty maps:** none without degradation. With degradation, 11: 10 TN and 1 FN.
+  - **Empty maps:** none without degradation. With degradation, 11, all TN (under v1: 10 TN
+    and 1 FN; the moved photo has an empty map).
   - **Paired comparison:** only the "All" row covers the same photos in both experiments.
     The outcome rows hold different photos per experiment, so read them as descriptions,
     not paired comparisons. No test was run on this table.
   - **Photos called benzene (TP, FP):** with degradation, the evidence for "benzene" sits
     further from the border. TP moves well below chance (0.38 → 0.28). FP moves from close
-    to chance to below it (0.48 → 0.40), which matches the sheets: the FP peaks sit on
+    to chance to below it (0.47 → 0.40), which matches the sheets: the FP peaks sit on
     interior labels or rings, not on captions.
   - **FN:** without degradation the maps lean to the border (0.55). With degradation they
-    are central (0.31). Both cells are tiny (5 and 8 photos). Close-ups where the ring fills
+    are central (0.31). Both cells are tiny (5 and 7 photos). Close-ups where the ring fills
     the frame would fit central maps, but the error review (below) found few of them.
   - **TN:** high in both experiments (about 0.6). The map explains the benzene output, so
     for a photo called negative it shows where the weak positive evidence lies, not what
     drove the "no" decision. TN `edge_mass` is therefore not a sign of a border shortcut.
   - **Reproducibility:** the re-run reproduced `primary.json` and `sanity.csv` exactly.
-- **False negatives with degradation (8 on these sheets):**
+- **False negatives with degradation (7 in photo set v2; the sheets first reviewed, under
+  v1, showed 8):**
   - First impression from the sheets: mostly close-up crops where the ring fills the frame,
     which suggested scale as the cause.
   - **The error review does not support this** (section 10; `figures_and_tables/ERROR_REVIEW.md`,
