@@ -1,5 +1,6 @@
 # Stage D2, ResNet-18 regime (c): full fine-tuning from ImageNet weights, depiction-style
-# condition "mixed" (docs/SYSTEM_ARCHITECTURE.md, sections 7-8). Exploratory. The four
+# condition "mixed" (docs/SYSTEM_ARCHITECTURE.md, sections 7-8; results in
+# docs/DECISION_LOG.md, 2026-12-05, "Stage D2"). Exploratory. The four
 # ResNet-18 regimes share every setting except the network and the learning rate. The test
 # split and the photos are never read during training.
 # Schema: aliciadata_vision.training.config.CNNExperimentConfig.

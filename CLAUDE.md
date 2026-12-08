@@ -82,13 +82,14 @@ aliciadata-vision/
 ├── configs/                    # Model and experiment configurations in YAML
 ├── data/                       # (gitignored, HUMAN-ONLY — Hard Restriction 3)
 │   ├── raw/, interim/, processed/   # source molecules and synthetic RDKit renderings + split manifests
-│   └── textbook_photos/             # ~400 textbook photographs (case-study set), labeled by class folder
+│   └── textbook_photos/             # 396 textbook photographs (case-study set), labeled by class folder
 │       ├── 0_non_benzene_ring/      #   negative class, e.g., non_benzene_ring.0015.jpg
 │       └── 1_benzene_ring/          #   positive class, e.g., benzene_ring.0060.jpg
 ├── output/                     # (gitignored, HUMAN-ONLY — Hard Restriction 2) checkpoints, metrics, figures, run logs
 ├── docs/
 │   ├── INSTALLATION_AND_EXECUTION.md  # How to obtain data, install, and execute
-│   └── SYSTEM_ARCHITECTURE.md         # How the various modules work together
+│   ├── SYSTEM_ARCHITECTURE.md         # How the various modules work together (current design)
+│   └── DECISION_LOG.md                # Dated experiments, results, and decisions
 ├── figures_and_tables/         # Committed figures and tables for the blog post (public)
 │   ├── RESULTS_TABLE.md        # Frozen numbers for the blog post, with sources
 │   ├── LIMITATIONS.md          # Caveats collected from the docs, for the post
@@ -122,7 +123,7 @@ aliciadata-vision/
 
 This is a personal CNN project on a dataset the human gathered, not an attempt to advance the state of the art. Its end product is one **"Methods and Results" blog post**. The scope is now what that post needs. The Hard Restrictions are unchanged.
 
-**Questions already answered** (frozen numbers and sources in `figures_and_tables/RESULTS_TABLE.md`; method and caveats in `docs/SYSTEM_ARCHITECTURE.md`, section 9):
+**Questions already answered** (frozen numbers and sources in `figures_and_tables/RESULTS_TABLE.md`; method in `docs/SYSTEM_ARCHITECTURE.md`; each stage's results and caveats in `docs/DECISION_LOG.md`):
 
 1. Can CNNs trained only on RDKit renders classify textbook photos? Baselines, small CNN, and ResNet-18 frozen / partial / full / scratch (stages B–D, with the seed vote, stage E).
 2. Does photo-like degradation during training close the synthetic-to-real gap? (F1)
@@ -171,8 +172,8 @@ The task — classifying 2D molecular diagrams as **(1) containing a benzene rin
 ### 0. Two data sources: do not conflate them
 | | **Synthetic training data** | **Textbook photographs (case study)** |
 |---|---|---|
-| Origin | Generated from molecule records with RDKit | Photographs of diagrams in old textbooks, taken by the human |
-| Size | As large as the experiment needs | ~400 images, class-balanced |
+| Origin | Generated from molecule records with RDKit | Photographs of diagrams in one textbook (McMurry, *Organic Chemistry*, 6th ed., 2003) and its study guide, taken by the human |
+| Size | As large as the experiment needs | 396 images (photo set v2: 199 non-benzene / 197 benzene) |
 | Labels | Computed from molecular structure (§1) | Assigned by the human through each photo's path and filename; no SMILES, no atom coordinates |
 | Role | Training, validation, synthetic test, controlled robustness studies | **Real-world, out-of-distribution evaluation** of models trained on synthetic data |
 | Who judges results | Automated metrics | Automated metrics against the human's folder labels, **plus** the human's inspection of the errors (§10) |
@@ -255,7 +256,7 @@ Report degradation curves (metric vs severity), not just a single number. Traini
 - **Textbook sources** are a single list for the whole set, not per-photo data. Keep it in a config or docs file (the human supplies the titles), and show it in the docs and the contact-sheet headers.
 - **Outputs (written to `output/` when the human runs evaluation):** a per-image predictions table (`image_id`, `file_path`, folder label, predicted label, probability, model/run ID), the outcome of each photo against its folder label (true/false positive/negative), and static contact-sheet figures (PNG) grouping photos as true positives, true negatives, false positives, and false negatives, with the predicted probability beside each image. Attribution overlays are added to these figures when the interpretability stage exists. Contact sheets are for looking at errors, not for labelling.
 - **Seed ensembles:** a multi-seed experiment may be summarized by a majority vote over its (odd number of) seeds, with thresholded metrics from the vote and rank metrics from the mean logit. Compute it for every regime of a comparison, not only the one that looks best on the photos.
-- **Optional error categories come back as data, not edits:** if the human wants to record why photos were misclassified (e.g., "caption text", "unusual depiction", "label ambiguous", "poor photo quality"), they do so in a separate review file they own (`reviews/<run id>.csv`). Analysis code may read that file to tabulate error categories, but must never write to it, take labels from it, or modify the folder labels. If the models consistently disagree with a photo's folder label, list it among the errors and let the human decide (Hard Restriction 10).
+- **Optional error categories come back as data, not edits:** if the human wants to record why photos were misclassified (e.g., "caption text", "unusual depiction", "label ambiguous", "poor photo quality"), they do so in a separate review file they own (`reviews/<experiment>_vote.csv`, or the shared `reviews/photo_errors.csv` used for the blog post). Analysis code may read that file to tabulate error categories, but must never write to it, take labels from it, or modify the folder labels. If the models consistently disagree with a photo's folder label, list it among the errors and let the human decide (Hard Restriction 10).
 - Error analysis of the photo set is reported by outcome and category, with counts, not with hand-picked examples (see §8 on example selection).
 
 ---
@@ -307,11 +308,12 @@ Report degradation curves (metric vs severity), not just a single number. Traini
 
 **Audience priority: data/ML science first, engineering second.** Write for a reader who cares first about experimental validity and second about code quality.
 
-- **`README.md`** — opens with a **~300-word abstract** that speaks to both scientific and engineering readers: the problem, why a "simple" task is a good testbed for data-constrained scientific imaging, the synthetic-to-real design (training on RDKit-generated diagrams, evaluating on ~400 photographs from old textbooks, labeled by the human sorting them into class folders before any model was trained), the three pillars (transfer learning, robustness, interpretability), the rigor measures (leakage-controlled splits, baselines, multi-seed statistics, quantitative interpretability), and the engineering stack (PyTorch 2.14, uv, config-driven experiments, CI). Then: a short quick-start pointing to `docs/INSTALLATION_AND_EXECUTION.md`, a pointer to `docs/SYSTEM_ARCHITECTURE.md`, and a link to the **"Methods and Results"** article on the author's blog. Use only the URL the human supplies; never invent one. The abstract quotes one headline result (the F4 primary comparison) and points to `docs/SYSTEM_ARCHITECTURE.md` for the rest; keep it at about 300 words.
+- **`README.md`** — opens with a **~300-word abstract** that speaks to both scientific and engineering readers: the problem, why a "simple" task is a good testbed for data-constrained scientific imaging, the synthetic-to-real design (training on RDKit-generated diagrams, evaluating on 396 photographs from one textbook and its study guide, labeled by the human sorting them into class folders before any model was trained), the three pillars (transfer learning, robustness, interpretability), the rigor measures (leakage-controlled splits, baselines, multi-seed statistics, quantitative interpretability), and the engineering stack (PyTorch 2.14, uv, config-driven experiments, CI). Then: a short quick-start pointing to `docs/INSTALLATION_AND_EXECUTION.md`, a pointer to `docs/SYSTEM_ARCHITECTURE.md`, and a link to the **"Methods and Results"** article on the author's blog. Use only the URL the human supplies; never invent one. The abstract quotes one headline result (the F4 primary comparison) and points to `docs/DECISION_LOG.md` for the rest; keep it at about 300 words.
 - **`docs/INSTALLATION_AND_EXECUTION.md`** — how to obtain the source molecule data (source, license, and download/retrieval steps), install `uv`, `uv sync`, generate the synthetic dataset, run training/evaluation for each experiment config, run tests, and where outputs appear. All commands use `uv run`. It must also describe the textbook photo set: where it goes (`data/textbook_photos/`), the required path and file-naming conventions for each class, the list of source textbooks, how the photos were captured and labeled (to be written or confirmed by the human), and the fact that the photographs are probably not redistributable because the textbook content is under copyright. Do not suggest committing or publishing them; the docs explain how someone could assemble a comparable set instead.
-- **`docs/SYSTEM_ARCHITECTURE.md`** — how `data` → `models` → `training` → `evaluation` fit together, including the separate synthetic and photo data paths and where they share preprocessing; config schema; the labeling definition and its edge-case decisions; the splitting strategy; the photo ground truth and error-review workflow (§10); run-directory layout under `output/`; extension points (adding a backbone, a corruption, an attribution method). A Mermaid diagram of the pipeline is welcome.
+- **`docs/SYSTEM_ARCHITECTURE.md`** — how `data` → `models` → `training` → `evaluation` fit together, including the separate synthetic and photo data paths and where they share preprocessing; config schema; the labeling definition and its edge-case decisions; the splitting strategy; the photo ground truth and error-review workflow (§10); run-directory layout under `output/`; extension points (adding a backbone, a corruption, an attribution method). A Mermaid diagram of the pipeline is welcome. It describes the design as it stands now; no dated runs or results. Where a choice came from an experiment, it links to the decision log ("Why:").
+- **`docs/DECISION_LOG.md`** — the lab notebook: every experiment, its procedure, results, and the decision it led to, under `## YYYY-MM-DD` date headings with one `###` entry per experiment or decision. Entries are not revised when later work supersedes them; a later entry says what changed. When the design changes because of a result, add a log entry and update `docs/SYSTEM_ARCHITECTURE.md` to the new design in the same change.
 - **`figures_and_tables/RESULTS_TABLE.md`** — the frozen numbers the blog post quotes, each with its source file under `output/`. Numbers only, no interpretation.
-- Full interpretation belongs in the blog article. `docs/SYSTEM_ARCHITECTURE.md`, section 9, records each stage's results with method notes and caveats. Every number in any doc must come from a run the human performed (Hard Restriction 9).
+- Full interpretation belongs in the blog article. `docs/DECISION_LOG.md` records each stage's results with method notes and caveats. Every number in any doc must come from a run the human performed (Hard Restriction 9).
 - When code changes alter behavior described in docs, update the docs in the same change.
 
 ---

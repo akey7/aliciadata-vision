@@ -1,7 +1,8 @@
 # Full synthetic dataset, data version 2 (adds the aromatic-negative minimum).
 # Decisions: ChEBI 3-star source only, 2,800 molecules per class (matching allows 6,353,
 # but only about 2,800 leave room for 65% aromatic negatives), heavy-atom cap 40.
-# See docs/SYSTEM_ARCHITECTURE.md (sections 3 and 4) for the label definition and pipeline.
+# See docs/SYSTEM_ARCHITECTURE.md (sections 3 and 4) for the label definition and pipeline,
+# and docs/DECISION_LOG.md (2026-12-03, "Data version 2") for why these values.
 
 name: chebi_v2
 data_version: "2"

@@ -10,7 +10,8 @@ in_channels: 1
 widths: [32, 64, 128, 256]
 # BatchNorm, with its running statistics recomputed before each validation pass
 # (training.bn_recalibration_images in the experiment config). History, all decided from
-# validation curves only (section 8): run 1, plain BatchNorm, jumped to one-class
+# validation curves only (docs/DECISION_LOG.md, 2026-12-04, "Small CNN normalization: runs
+# 1 and 2"): run 1, plain BatchNorm, jumped to one-class
 # predictions on many epochs; run 2, GroupNorm (norm: group, norm_groups: 8), left 4 of 5
 # seeds stuck at chance.
 norm: batch

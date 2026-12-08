@@ -9,7 +9,9 @@
 # How the settings were chosen: from the physics of printing and photographing a printed
 # page, stated per family below, and NOT from photo-set performance (CLAUDE.md, section 6).
 # No "look but don't score" photo subset exists, since every photo has already been
-# evaluated. Caveat to report: the photo diagnostics (section 9) had already shown a
+# evaluated. Caveat to report: the photo diagnostics (docs/DECISION_LOG.md, 2026-12-05,
+# "Photo diagnostic results: small CNN" and "Stage D2: ResNet-18 photo diagnostic") had
+# already shown a
 # grey-level shift, which made the paper, lighting, and shadow families an obvious choice;
 # their ranges come from the reasoning below, but the decision to include them was made
 # after seeing photo statistics.
