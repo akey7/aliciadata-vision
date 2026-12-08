@@ -824,7 +824,8 @@ def error_review_outputs(
     return [
         Written(
             figure_name,
-            "Photo errors of the majority votes by the human's error category.",
+            "Photo errors of the majority votes by the human's error category. The two "
+            "panels have different x scales (false positives far outnumber false negatives).",
             tuple(sources),
         ),
         Written(
