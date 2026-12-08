@@ -1476,3 +1476,12 @@ the counts are frozen in RESULTS_TABLE.md §9.
 **Decision.** The ring-adjacent-label shortcut stays a hypothesis. The categories are
 judgments made while looking at the errors, so they describe the errors; they do not test
 the shortcut.
+
+**Limitations.**
+- **Only errors were categorized:** correctly classified photos have no category, so a
+  category count is not a rate and cannot say how many correct photos share a feature the
+  errors show.
+- **Counts only, no statistics:** the false negatives (5 and 7) are too few to compare
+  categories between the votes.
+- **One category per photo:** the two votes share one file, so a photo wrong under both gets
+  a single category, even if the two models failed for different reasons.

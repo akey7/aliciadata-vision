@@ -783,8 +783,8 @@ and the numbers quoted in the blog post (all photo set v2) are in
 
 ### Pre-declared primary comparisons
 
-Each stage declared one primary comparison in its config before any of its results were
-seen; everything else in that stage is exploratory.
+Five stages each declared one primary comparison in its config before any of its results
+were seen; everything else in those stages is exploratory.
 
 | Stage | Primary comparison | Test | Declared and reported in |
 |---|---|---|---|

@@ -50,8 +50,9 @@ photo evaluation is logged (`output/evaluation/photo_evaluations.csv`). Some cho
 - **The regime for the error review was chosen after its photo results were seen**
   (ResNet-18 full fine-tuning). [Log:
   [Stage E: majority vote over seeds](../docs/DECISION_LOG.md#stage-e-majority-vote-over-seeds)]
-- **Many variants were scored on the same photos.** Each stage pre-declared one primary
-  comparison; everything else is exploratory. [§9, "Pre-declared primary comparisons"]
+- **Many variants were scored on the same photos.** Five stages (D1, F1–F4) each
+  pre-declared one primary comparison; everything else, including all of stages D2 and E,
+  is exploratory. [§9, "Pre-declared primary comparisons"]
 
 ## 3. The synthetic data
 
@@ -145,13 +146,13 @@ categories"; Log: [Error-review template created](../docs/DECISION_LOG.md#error-
 - **The categories are judgments, not measurements.** One person assigned them while
   looking at the errors, with each photo's outcome known. Two categories
   (`close_up_scale`, `ring_adjacent_label`) were added after the Grad-CAM review, before any
-  photo was categorized. See §5 above for what the categories can and cannot show about the
+  photo was categorized. See section 5 above for what the categories can and cannot show about the
   ring-adjacent shortcut.
 - **One category per photo.** Both votes share one review file, so a photo wrong under both
   gets a single category, even if the two models failed for different reasons.
 - **Small counts, no statistics.** The categories are reported as counts only; the false
   negatives (5 and 7) are too few to compare categories between the votes.
-- **The regime was chosen after its photo results were seen** (see §2 above).
+- **The regime was chosen after its photo results were seen** (see section 2 above).
 
 ## 7. Robustness
 

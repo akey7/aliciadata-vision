@@ -44,7 +44,7 @@ on the synthetic test split by 0.154 balanced accuracy, averaged over six traini
 
 Rigor measures include Bemis–Murcko scaffold splits after deduplication; dummy, classical,
 and small-CNN baselines; five seeds per network condition with bootstrap confidence intervals and
-paired tests; and one pre-declared primary comparison per stage. Caveats are collected in
+paired tests; and one pre-declared primary comparison for each of the five main stages. Caveats are collected in
 [figures_and_tables/LIMITATIONS.md](figures_and_tables/LIMITATIONS.md). The code uses
 PyTorch 2.14, is managed with `uv`, is driven by validated YAML configs, selects CUDA, Apple
 MPS, or CPU automatically, and is checked in CI with Ruff, mypy, and pytest.

@@ -1,8 +1,9 @@
-# Results table (frozen 2026-12-07)
+# Results table (frozen 2026-12-07; error review, section 9, added 2026-12-08)
 
 Every number the "Methods and Results" blog post is expected to quote, with the file it
 comes from. All numbers come from runs the human performed; none are estimated. Paths are
-relative to `output/` unless they start with `data/` or `configs/`. Each stage's full
+relative to `output/` unless they start with `data/`, `configs/`, or `reviews/` (the
+repository root). Each stage's full
 results, method notes, and caveats are in [docs/DECISION_LOG.md](../docs/DECISION_LOG.md)
 (the v2 re-scores in "Photo set v2: every model re-scored"), the methods in
 [docs/SYSTEM_ARCHITECTURE.md](../docs/SYSTEM_ARCHITECTURE.md), and the caveats for the post
@@ -68,7 +69,8 @@ Contact sheets of each vote's photo outcomes: `evaluation/<experiment>/vote/cont
 
 ## 5. Pre-declared primary comparisons
 
-One per stage, each declared in its config before the run.
+One for each stage that declared one, in its config before the run. Stages D2 (ResNet-18
+regimes) and E (majority vote) declared none and are exploratory.
 
 | Stage | Comparison | Result (95% CI) | p | Source |
 |---|---|---|---|---|

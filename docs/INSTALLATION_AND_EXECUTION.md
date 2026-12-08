@@ -191,9 +191,10 @@ It writes to `data/interim/<config name>/`:
 | `excluded.csv` | Every dropped record with its reason (parse or sanitize failure, radical, disallowed element, size, duplicate, ...) |
 | `summary.json` | Counts by label and exclusion reason, aromaticity-audit disagreements, source checksum, RDKit version |
 
-It refuses to replace existing files unless you add `--overwrite`. After the first run of
-`default.yaml`, record the aromaticity-audit count from `summary.json` in
-[SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md#3-label-definition).
+It refuses to replace existing files unless you add `--overwrite`. The aromaticity-audit
+count is in `summary.json`; the count for the 2026-11-05 ChEBI file, and the decision about
+it, are in [DECISION_LOG.md](DECISION_LOG.md#aromaticity-audit-one-disagreement-kept). A
+different count from a new ChEBI file is recorded as a new decision-log entry.
 
 **Stage 2: sample molecules.** Selects equal numbers of positives and negatives within
 each size and ring-count group, taking negatives with an aromatic ring first, then hard
