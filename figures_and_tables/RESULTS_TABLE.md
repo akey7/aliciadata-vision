@@ -4,7 +4,8 @@ Every number the "Methods and Results" blog post is expected to quote, with the 
 comes from. All numbers come from runs the human performed; none are estimated. Paths are
 relative to `output/` unless they start with `data/` or `configs/`. Interpretation, method
 details, and caveats are in [docs/SYSTEM_ARCHITECTURE.md](../docs/SYSTEM_ARCHITECTURE.md),
-section 9.
+sections 8–10 (stage F1 in section 8; the v2 re-scores in section 10, "Photo-set change
+log"), and in [LIMITATIONS.md](LIMITATIONS.md).
 
 **Conventions.**
 - BA = balanced accuracy at the fixed 0.5 threshold. AUC = ROC-AUC (from logits for the
@@ -127,3 +128,32 @@ trained and random maps 0.014 (full) and 0.013 (degradation); ring mass falls fr
 | Salt-and-pepper noise (mean over severities) | 0.663 | 0.825 | `robustness/corruptions_v1/robustness_summary.csv` |
 
 Per-severity curves for all six regimes: `robustness/corruptions_v1/curves.csv`.
+
+## 9. Error review (photo errors of the two full fine-tuning votes)
+
+Categories are the human's, recorded in `reviews/photo_errors.csv`; outcomes come from the
+votes in section 4. Every error has a category.
+
+| Error category | Full: FP | Full: FN | Full + degradation: FP | Full + degradation: FN |
+|---|---|---|---|---|
+| `ring_adjacent_label` | 42 | 1 | 25 | 0 |
+| `unusual_depiction` | 17 | 1 | 3 | 1 |
+| `other` | 16 | 0 | 7 | 0 |
+| `poor_photo_quality` | 0 | 2 | 0 | 5 |
+| `close_up_scale` | 0 | 1 | 0 | 1 |
+| **Total** | **75** | **5** | **35** | **7** |
+
+Photos wrong under either vote: 92. Wrong under both: 30; wrong only without degradation
+(fixed): 50; wrong only with degradation (new): 12.
+
+| Error category | Wrong in both | Fixed | New | Total |
+|---|---|---|---|---|
+| `ring_adjacent_label` | 19 | 24 | 6 | 49 |
+| `unusual_depiction` | 3 | 15 | 1 | 19 |
+| `other` | 5 | 11 | 2 | 18 |
+| `poor_photo_quality` | 2 | 0 | 3 | 5 |
+| `close_up_scale` | 1 | 0 | 0 | 1 |
+
+Sources: `reviews/photo_errors.csv`, `evaluation/resnet18_full_mixed/vote/votes_photos.csv`,
+`evaluation/resnet18_full_mixed_degrade/vote/votes_photos.csv`; tabulated in
+[ERROR_REVIEW.md](ERROR_REVIEW.md) and fig10.

@@ -976,9 +976,12 @@ and finished on the device. Without degradation, the network input equals the st
 path's to within 1e-6 (unit test), so cached and uncached runs agree up to floating-point
 rounding. DataLoader workers are used only for the caching pass.
 
-**Results (2026-12-06, from the human's runs).** Sources:
+**Results (2026-12-06, from the human's runs; photo set v1).** Sources:
 `output/evaluation/resnet18_full_mixed_degrade/` (`primary.json`, `seed_summary.csv`,
 `gap.csv`, `vote/`) and, for degradation off, `output/evaluation/resnet18_full_mixed/`.
+These are the v1 outputs, now in `output/archive/photos_v1/`. On photo set v2 the primary
+difference is +0.158 (0.137 to 0.180), and the vote has 35 false positives and 7 false
+negatives (photo-set change log, section 10; `figures_and_tables/RESULTS_TABLE.md`).
 
 **Primary comparison (pre-declared).** Photo balanced accuracy, mean over seeds 0–4:
 
@@ -1051,10 +1054,13 @@ Limitations of this result:
 
 ## 9. Evaluation
 
-> **Photo-set version.** Photo results in this section and in section 8 dated before
-> 2026-12-06 use photo set v1 (198 / 198). One photo was moved to the other class folder
-> afterwards (v2, 199 / 197). The v2 re-scores of every model, and the comparison with v1,
-> are in the photo-set change log in section 10. No conclusion changed.
+> **Photo-set version.** One photo was moved to the other class folder on 2026-12-06
+> (v1, 198 / 198 → v2, 199 / 197). The photo results of stages B–E (this section and
+> section 10) and of stage F1 (section 8) were recorded on v1 and are kept as they were.
+> Stages F2 and F4 were recorded on v2, and the stage F3 photo table was updated to v2. The
+> v2 re-scores of every model, and the comparison with v1, are in the photo-set change log
+> in section 10; no conclusion changed. The numbers quoted in the blog post
+> (`figures_and_tables/RESULTS_TABLE.md`) are all v2.
 
 ### Shortcut-cue baselines (implemented)
 
@@ -2141,8 +2147,8 @@ version of the set.
   with it. Mislabels that the models happen to agree with are not looked for in an error
   review. So corrections found this way tend to raise the reported scores. Only the errors
   of the stage E sheets had been inspected when this change was made.
-- **Results recorded before 2026-12-06 use v1.** This applies to the results in sections 8
-  and 9, and to the stage E results in this section. They are kept as they were, and v2
+- **Results recorded before the move use v1.** This applies to the results of stages B–E
+  and F1 (sections 8 and 9, and the stage E results in this section). They are kept as they were, and v2
   results are added beside them, labelled "photo set v2".
 
 **Re-scored on photo set v2 (2026-12-06).**
@@ -2345,9 +2351,11 @@ hand-picked examples. Whether to commit the review files is the human's choice.
 **Categories added on 2026-12-07,** before any photo was categorized, from the Grad-CAM
 review (section 9, stage F3):
 - `close_up_scale`: a close-up crop where the ring is larger than any ring in the training
-  images. This is the suspected cause of the false negatives with degradation.
+  images. It was added as the suspected cause of the false negatives with degradation; the
+  review put only one of them there (section 9, stage F3).
 - `ring_adjacent_label`: atom labels next to a non-benzene ring, the suspected
-  false-positive shortcut.
+  false-positive shortcut. The review put most false positives here, which describes the
+  errors but does not test the shortcut.
 
 **The error review for the blog post** uses one shared file, `reviews/photo_errors.csv`, for
 the votes of full fine-tuning and full fine-tuning with degradation. With one file, a photo
@@ -2546,7 +2554,9 @@ is in [figures_and_tables/LIMITATIONS.md](../figures_and_tables/LIMITATIONS.md).
 - **Small photo set.** With about 400 photos, a 95% CI on accuracy is roughly ±3–5 percentage
   points, so small differences between models on photos are usually not meaningful.
 - **Photo labels follow the human's reading** of each diagram using the definition in §3;
-  they are not computed from structure.
+  they are not computed from structure. Exact labels therefore hold for the synthetic data
+  only, and a photo error can be a disagreement with the label rather than a model failure
+  (one such photo was moved; section 10, "Photo-set change log").
 - **Possible depiction cues in the synthetic data.** Sampling matched size and ring count
   between the classes, but not the following. Each is recorded per image, summarized per
   class in `render_summary.json`, and should be used to break down results:

@@ -680,9 +680,10 @@ in `configs/figures/blog.yaml`.
 uv run python -m aliciadata_vision.evaluation.blog_figures --config configs/figures/blog.yaml
 ```
 
-This writes `fig01_*.png` to `fig09_*.png` and `FIGURES.md`, plus the error-review outputs
-(`fig10_error_categories.png`, `ERROR_REVIEW.md`; section 3.4) from `reviews/photo_errors.csv`. `FIGURES.md` lists each
-figure, what it shows, and the files it was drawn from. No figure shows a textbook
+This writes `fig01_*.png` to `fig09_*.png` and `FIGURES.md`, plus the error-review
+outputs (`fig10_error_categories.png`, `ERROR_REVIEW.md`; section 3.4) from
+`reviews/photo_errors.csv`. `FIGURES.md` lists each figure, what it shows, and the files it
+was drawn from. No figure shows a textbook
 photograph. The photo results appear only as numbers, because publishing the photos is a
 copyright decision. Figure 2 runs the stage F1 degradation on the CPU, so the `kornia`
 dependency of training is needed.
@@ -693,7 +694,7 @@ every figure is drawn.
 
 ### Outputs
 
-Each run directory will contain the resolved config, an environment summary (Python, torch,
+Each run directory contains the resolved config, an environment summary (Python, torch,
 torchvision, device), the git commit, the seed, metrics, checkpoints, and figures. Photo-set
 evaluation also writes a per-image predictions table, scored against the photo class
 folders; the majority vote adds contact sheets of the errors, and stage F3 draws them again
