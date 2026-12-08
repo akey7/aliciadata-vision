@@ -218,7 +218,14 @@ def counts_figure(counts: pd.DataFrame, labels: dict[str, str]) -> Figure:
                 color=SERIES_COLORS[k % len(SERIES_COLORS)],
                 label=f"{label} ({int(values.sum())})",
             )
-            axis.bar_label(bars, fontsize=6, color=TEXT_SECONDARY, padding=2)
+            # No "0" labels: an empty row already says that no photo is in the category.
+            axis.bar_label(
+                bars,
+                [str(v) if v else "" for v in values],
+                fontsize=6,
+                color=TEXT_SECONDARY,
+                padding=2,
+            )
         axis.set_yticks(y, [c.replace("_", " ") for c in categories], fontsize=8)
         axis.set_xlim(0, max(top, 1) * 1.15)
         axis.set_title(
@@ -228,7 +235,7 @@ def counts_figure(counts: pd.DataFrame, labels: dict[str, str]) -> Figure:
             fontsize=10,
         )
         axis.set_xlabel("Photos")
-        axis.legend(fontsize=7, frameon=False, loc="lower right")
+        axis.legend(fontsize=7, frameon=False, loc="upper right")
         axis.grid(True, axis="x", color="#e6e6e6", linewidth=0.6)
         axis.set_axisbelow(True)
         axis.tick_params(colors=TEXT_SECONDARY, labelsize=8)
