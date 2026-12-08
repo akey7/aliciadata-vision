@@ -1753,15 +1753,19 @@ categories recorded by the human.
     to chance to below it (0.48 → 0.40), which matches the sheets: the FP peaks sit on
     interior labels or rings, not on captions.
   - **FN:** without degradation the maps lean to the border (0.55). With degradation they
-    are central (0.31), which fits close-ups where the ring fills the frame. Both cells are
-    tiny (5 and 8 photos).
+    are central (0.31). Both cells are tiny (5 and 8 photos). Close-ups where the ring fills
+    the frame would fit central maps, but the error review (below) found few of them.
   - **TN:** high in both experiments (about 0.6). The map explains the benzene output, so
     for a photo called negative it shows where the weak positive evidence lies, not what
     drove the "no" decision. TN `edge_mass` is therefore not a sign of a border shortcut.
   - **Reproducibility:** the re-run reproduced `primary.json` and `sanity.csv` exactly.
-- **False negatives with degradation (8):**
-  - Mostly close-up crops where the ring fills the frame. That is larger than any ring in
-    the synthetic images, so scale is a likely cause.
+- **False negatives with degradation (8 on these sheets):**
+  - First impression from the sheets: mostly close-up crops where the ring fills the frame,
+    which suggested scale as the cause.
+  - **The error review does not support this** (section 10; `figures_and_tables/ERROR_REVIEW.md`,
+    photo set v2, 2026-12-08). The human categorized the vote's 7 false negatives as
+    `poor_photo_quality` 5, `close_up_scale` 1, and `unusual_depiction` 1. Scale accounts
+    for one false negative per model, not most of them.
   - Four of them (0088, 9786, 9831, 9843) are also missed without degradation.
 
 **Limitations.**
@@ -1772,7 +1776,10 @@ categories recorded by the human.
 - **Summary maps:** the photo maps are seed means.
 - **Shortcut on photos:** the false-positive peaks on substituent labels suggest that
   "ring-adjacent atom label" is a partial shortcut. That is a hypothesis from the sheets,
-  not a measured result.
+  not a measured result. The error review is consistent with it: the human put
+  `ring_adjacent_label` on 42 of 75 false positives without degradation and 25 of 35 with
+  it (`figures_and_tables/ERROR_REVIEW.md`). Those categories are judgments made while
+  looking at the errors, so they describe the errors; they do not test the shortcut.
 
 ### Robustness to test-time corruptions (stage F2, implemented 2026-12-06)
 

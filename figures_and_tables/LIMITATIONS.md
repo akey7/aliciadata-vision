@@ -102,7 +102,12 @@ photo evaluation is logged (`output/evaluation/photo_evaluations.csv`). Some cho
 - **Photo findings are qualitative.** There are no ring masks for the photos, so ring-based
   scores exist for synthetic images only; the photo maps are seed means. [§9 stage F3]
 - **The "ring-adjacent label" shortcut is a hypothesis.** False-positive peaks on substituent
-  labels suggest it, but it was not measured. [§9 stage F3]
+  labels suggest it, and the error review puts most false positives in that category
+  ([ERROR_REVIEW.md](ERROR_REVIEW.md)). But those categories are judgments made while looking
+  at the errors; no experiment tested the shortcut. [§9 stage F3, §10]
+- **First impressions from the contact sheets can mislead.** The sheets suggested that most
+  false negatives with degradation were close-ups (a scale problem). The categorized review
+  put only one there; most were poor photo quality. [§9 stage F3]
 
 ## 6. Robustness
 
