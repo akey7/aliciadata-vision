@@ -2502,6 +2502,8 @@ textbook photograph.
 - An optional `deterministic: true` setting enables `torch.use_deterministic_algorithms(True)`.
   Some operations are non-deterministic or unsupported on CUDA and MPS; fallbacks are
   documented in code.
+- Every reported result was produced on CUDA or CPU. The MPS path is supported by the device
+  helper but was not used for any reported run, so results on MPS are untested.
 - Dependencies are pinned in `uv.lock`.
 
 ---

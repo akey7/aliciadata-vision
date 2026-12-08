@@ -23,7 +23,8 @@ in [RESULTS_TABLE.md](RESULTS_TABLE.md).
   overlays and contact sheets of the errors, not with statistics. [§15]
 - **Labels are a human reading.** Each photo's label is the class folder it was sorted into
   before any model was trained, using the plain-language definition in §3. They are not
-  computed from structure. [§3, §15]
+  computed from structure, so exact labels hold for the synthetic data only: a photo error
+  can be a disagreement with the label rather than a model failure. [§3, §15]
 - **One label correction, found through a model's error.** One photo (a steroid) was moved
   to the no-benzene folder after it appeared as a false negative in the error review
   (photo set v2). Mislabels that the models agree with are not looked for this way, so
@@ -80,7 +81,8 @@ photo evaluation is logged (`output/evaluation/photo_evaluations.csv`). Some cho
 - **Seed variation is large without degradation.** Photo balanced accuracy varies widely
   between seeds (for example, full fine-tuning's seed SD in RESULTS_TABLE.md §3). Several
   bootstrap CIs (learning curves, Grad-CAM) resample images or molecules only, not seeds, so
-  seed spread is the better guide to stability. [§9]
+  seed spread is the better guide to stability. The classical baselines are single fitted
+  models, so their CIs contain no seed variation at all. [§9]
 - **Learning curves, with these settings.** Every training-set size reuses the full-data
   learning rate and schedule; training from scratch at small sizes may partly be an
   optimization failure that per-size tuning could reduce. Each size is one seeded draw of
@@ -125,6 +127,8 @@ photo evaluation is logged (`output/evaluation/photo_evaluations.csv`). Some cho
 - Pixel output of the renders can differ slightly between operating systems (font
   anti-aliasing), so determinism holds on one machine and RDKit build. Some CUDA kernels are
   not bitwise deterministic; a seed reproduces a run exactly on CPU. [§8, §15]
+- Every reported result was produced on CUDA or CPU. The device helper also selects Apple
+  MPS, but no reported run used it, so results on MPS are untested. [§13]
 - The textbook photographs are copyrighted and not distributed; reproducing the photo
   results needs a comparable photo set (docs/INSTALLATION_AND_EXECUTION.md, §3.4).
 

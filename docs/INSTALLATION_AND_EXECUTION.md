@@ -150,15 +150,14 @@ validated in `src/aliciadata_vision/data/config.py`. Version 1 outputs (folders
 Stage 4 draws atom labels with four font files, placed in `data/raw/fonts/` (the paths in
 `render.fonts`). All are free to use:
 
-| File | Font | Source | License |
-|---|---|---|---|
-| `LiberationSans-Regular.ttf` | Liberation Sans (metric-compatible with Arial) | <https://github.com/liberationfonts/liberation-fonts/releases> (the `liberation-fonts-ttf-*.tar.gz` archive) | SIL Open Font License 1.1 |
-| `LiberationSerif-Regular.ttf` | Liberation Serif | same archive | SIL Open Font License 1.1 |
-| `DejaVuSans.ttf` | DejaVu Sans | <https://github.com/dejavu-fonts/dejavu-fonts/releases> (the `dejavu-fonts-ttf-*.zip` archive, `ttf/` folder) | Bitstream Vera / DejaVu license (free) |
-| `CourierPrime-Regular.ttf` | Courier Prime | <https://github.com/quoteunquoteapps/CourierPrime> (the archive names the regular face `Courier Prime.ttf`; rename it when copying, and skip the Bold and Italic files) | SIL Open Font License 1.1 |
+| File | Font | Version | Source | License |
+|---|---|---|---|---|
+| `LiberationSans-Regular.ttf` | Liberation Sans (metric-compatible with Arial) | 2.1.5 | <https://github.com/liberationfonts/liberation-fonts/releases> (the `liberation-fonts-ttf-*.tar.gz` archive) | SIL Open Font License 1.1 |
+| `LiberationSerif-Regular.ttf` | Liberation Serif | 2.1.5 | same archive | SIL Open Font License 1.1 |
+| `DejaVuSans.ttf` | DejaVu Sans | 2.37 | <https://github.com/dejavu-fonts/dejavu-fonts/releases> (the `dejavu-fonts-ttf-*.zip` archive, `ttf/` folder) | Bitstream Vera / DejaVu license (free) |
+| `CourierPrime-Regular.ttf` | Courier Prime | 1.203 | <https://github.com/quoteunquoteapps/CourierPrime> (the archive names the regular face `Courier Prime.ttf`; rename it when copying, and skip the Bold and Italic files) | SIL Open Font License 1.1 |
 
-Versions: the latest release of each font archive as of 2026-12-03. The SHA-256 of each
-file (below) pins the exact files used.
+The SHA-256 of each file (below) pins the exact files used.
 
 Fonts are pinned like the ChEBI file. On the first run, each font's `sha256` is `null`, so
 the run logs and records the actual hash (in `render_summary.json`, under `fonts`). Copy
