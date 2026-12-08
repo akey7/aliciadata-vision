@@ -111,7 +111,27 @@ photo evaluation is logged (`output/evaluation/photo_evaluations.csv`). Some cho
   false negatives with degradation were close-ups (a scale problem). The categorized review
   put only one there; most were poor photo quality. [§9 stage F3]
 
-## 6. Robustness
+## 6. The error review
+
+The 92 photos that either full fine-tuning vote gets wrong were sorted into error categories
+by hand (RESULTS_TABLE.md §9, [ERROR_REVIEW.md](ERROR_REVIEW.md)). [§10, "Optional error
+categories"]
+
+- **Only errors were categorized.** Correctly classified photos have no category, so a
+  category count is not a rate: the review cannot say how many correct photos share a
+  feature (for example, labels next to a non-benzene ring) that the errors show.
+- **The categories are judgments, not measurements.** One person assigned them while
+  looking at the errors, with each photo's outcome known. Two categories
+  (`close_up_scale`, `ring_adjacent_label`) were added after the Grad-CAM review, before any
+  photo was categorized. See §5 for what the categories can and cannot show about the
+  ring-adjacent shortcut.
+- **One category per photo.** Both votes share one review file, so a photo wrong under both
+  gets a single category, even if the two models failed for different reasons.
+- **Small counts, no statistics.** The categories are reported as counts only; the false
+  negatives (5 and 7) are too few to compare categories between the votes.
+- **The regime was chosen after its photo results were seen** (see §2).
+
+## 7. Robustness
 
 - **Single corruptions.** Each corruption is applied alone, while photos combine several
   effects at once. [§9 stage F2]
@@ -122,7 +142,7 @@ photo evaluation is logged (`output/evaluation/photo_evaluations.csv`). Some cho
 - **Robustness vs photo accuracy rests on six models**, so that correlation is
   exploratory. [§9 stage F2]
 
-## 7. Reproducibility
+## 8. Reproducibility
 
 - Pixel output of the renders can differ slightly between operating systems (font
   anti-aliasing), so determinism holds on one machine and RDKit build. Some CUDA kernels are
@@ -142,3 +162,5 @@ photo evaluation is logged (`output/evaluation/photo_evaluations.csv`). Some cho
 - Per-size hyperparameter tuning and several subset draws for the learning curves.
 - A held-out scaffold family and a second renderer.
 - A second attribution method, and ring boxes on the photos for quantitative photo scores.
+- A direct test of the ring-adjacent-label shortcut, and categories for the correct photos
+  too, so error categories can be compared with base rates.
