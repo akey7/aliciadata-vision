@@ -9,7 +9,7 @@ Classification of Molecular Diagrams**
 > numbers quoted in the blog post are in
 > [figures_and_tables/RESULTS_TABLE.md](figures_and_tables/RESULTS_TABLE.md), with their
 > source files; full results and caveats for every stage are in
-> [docs/SYSTEM_ARCHITECTURE.md](docs/SYSTEM_ARCHITECTURE.md), section 9.
+> [docs/DECISION_LOG.md](docs/DECISION_LOG.md).
 
 ## Abstract
 
@@ -40,7 +40,7 @@ to about 1,960 training molecules per class), ImageNet pretraining beat training
 on the synthetic test split by 0.154 balanced accuracy, averaged over six training-set sizes
 (95% CI 0.143–0.164). The advantage was 0.19–0.25 up to 500 molecules per class and only
 0.008 with the full set. Results for every stage, including the photographs, are in
-[docs/SYSTEM_ARCHITECTURE.md](docs/SYSTEM_ARCHITECTURE.md), section 9.
+[docs/DECISION_LOG.md](docs/DECISION_LOG.md).
 
 Rigor measures include Bemis–Murcko scaffold splits after deduplication; dummy, classical,
 and small-CNN baselines; five seeds per network condition with bootstrap confidence intervals and
@@ -64,7 +64,9 @@ uv run pytest -m "not slow"
 
 See [docs/SYSTEM_ARCHITECTURE.md](docs/SYSTEM_ARCHITECTURE.md) for the pipeline from data
 generation to evaluation, the label definition, the splitting strategy, and the error-review
-workflow for the textbook photographs.
+workflow for the textbook photographs, and
+[docs/DECISION_LOG.md](docs/DECISION_LOG.md) for each experiment, its results, and the
+decision it led to, in date order.
 
 ## Methods and results
 

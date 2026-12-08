@@ -2,16 +2,17 @@
 
 Every number the "Methods and Results" blog post is expected to quote, with the file it
 comes from. All numbers come from runs the human performed; none are estimated. Paths are
-relative to `output/` unless they start with `data/` or `configs/`. Interpretation, method
-details, and caveats are in [docs/SYSTEM_ARCHITECTURE.md](../docs/SYSTEM_ARCHITECTURE.md),
-sections 8–10 (stage F1 in section 8; the v2 re-scores in section 10, "Photo-set change
-log"), and in [LIMITATIONS.md](LIMITATIONS.md).
+relative to `output/` unless they start with `data/` or `configs/`. Each stage's full
+results, method notes, and caveats are in [docs/DECISION_LOG.md](../docs/DECISION_LOG.md)
+(the v2 re-scores in "Photo set v2: every model re-scored"), the methods in
+[docs/SYSTEM_ARCHITECTURE.md](../docs/SYSTEM_ARCHITECTURE.md), and the caveats for the post
+in [LIMITATIONS.md](LIMITATIONS.md).
 
 **Conventions.**
 - BA = balanced accuracy at the fixed 0.5 threshold. AUC = ROC-AUC (from logits for the
   networks).
 - "Seed mean ± SD" is over seeds 0–4.
-- "Vote" is the majority vote of the 5 seeds (section 10 of SYSTEM_ARCHITECTURE.md).
+- "Vote" is the majority vote of the 5 seeds (SYSTEM_ARCHITECTURE.md, section 10).
 - 95% CIs are bootstrap intervals: over molecules on the synthetic test split, over single
   photos on the photo set.
 - **Photo set v2** throughout (199 non-benzene, 197 benzene). Every `photo_index.csv` used

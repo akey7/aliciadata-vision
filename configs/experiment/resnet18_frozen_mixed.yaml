@@ -1,6 +1,7 @@
 # Stage D2, ResNet-18 regime (a): frozen ImageNet backbone + linear head, depiction-style
-# condition "mixed" (docs/SYSTEM_ARCHITECTURE.md, sections 7-8). Exploratory: the primary
-# comparison of the project is the small CNN's (section 8). The four ResNet-18 regimes
+# condition "mixed" (docs/SYSTEM_ARCHITECTURE.md, sections 7-8; results in
+# docs/DECISION_LOG.md, 2026-12-05, "Stage D2"). Exploratory: stage D2 declares no primary
+# comparison (docs/SYSTEM_ARCHITECTURE.md, section 9). The four ResNet-18 regimes
 # share every setting except the network and the learning rate. Early stopping and the best
 # checkpoint use synthetic validation images; the test split and the photos are never read
 # during training.

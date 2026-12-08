@@ -1,5 +1,6 @@
 # NOT ADOPTED (2026-12-04): heteroatom matching was evaluated and not adopted; the data stay
-# at version 2 (docs/SYSTEM_ARCHITECTURE.md, section 4, step 6). Kept for reference.
+# at version 2 (docs/SYSTEM_ARCHITECTURE.md, section 4, step 6; why: docs/DECISION_LOG.md,
+# 2026-12-04, "Shortcut-cue baselines and heteroatom matching"). Kept for reference.
 #
 # Capacity probe for heteroatom matching, coarser bins (width 3, 9+ shared). Same as
 # probe_heteroatoms_w2.yaml otherwise; compare the two capacity reports. Stages 1-2 only;

@@ -1,5 +1,6 @@
 # NOT ADOPTED (2026-12-04): heteroatom matching was evaluated and not adopted; the data stay
-# at version 2 (docs/SYSTEM_ARCHITECTURE.md, section 4, step 6). Kept for reference.
+# at version 2 (docs/SYSTEM_ARCHITECTURE.md, section 4, step 6; why: docs/DECISION_LOG.md,
+# 2026-12-04, "Shortcut-cue baselines and heteroatom matching"). Kept for reference.
 #
 # Capacity probe for heteroatom matching (data version 3 decision, step A). Not a dataset:
 # run stages 1 and 2 only, then read capacity_by_molecules_per_class and the per-class
