@@ -1,15 +1,9 @@
+[![CI](https://github.com/akey7/aliciadata-vision/actions/workflows/ci.yml/badge.svg)](https://github.com/akey7/aliciadata-vision/actions/workflows/ci.yml)
+
 # AliciaData Vision
 
 **Transfer Learning, Robustness, and Interpretability in Data-Constrained Scientific Image
 Classification of Molecular Diagrams**
-
-[![CI](https://github.com/akey7/aliciadata-vision/actions/workflows/ci.yml/badge.svg)](https://github.com/akey7/aliciadata-vision/actions/workflows/ci.yml)
-
-> **Status:** the experiments are complete. The abstract gives the headline result. The
-> numbers quoted in the blog post are in
-> [figures_and_tables/RESULTS_TABLE.md](figures_and_tables/RESULTS_TABLE.md), with their
-> source files; full results and caveats for every stage are in
-> [docs/DECISION_LOG.md](docs/DECISION_LOG.md).
 
 ## Abstract
 
@@ -62,10 +56,14 @@ uv run pytest -m "not slow"
 
 ## How it works
 
-See [docs/SYSTEM_ARCHITECTURE.md](docs/SYSTEM_ARCHITECTURE.md) for the pipeline from data
+1. See [figures_and_tables/RESULTS_TABLE.md](figures_and_tables/RESULTS_TABLE.md) for summary of
+results.
+
+2. See [docs/SYSTEM_ARCHITECTURE.md](docs/SYSTEM_ARCHITECTURE.md) for the pipeline from data
 generation to evaluation, the label definition, the splitting strategy, and the error-review
-workflow for the textbook photographs, and
-[docs/DECISION_LOG.md](docs/DECISION_LOG.md) for each experiment, its results, and the
+workflow for the textbook photographs.
+
+3. See [docs/DECISION_LOG.md](docs/DECISION_LOG.md) for each experiment, its results, and the
 decision it led to, in date order.
 
 ## Methods and results
