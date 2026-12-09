@@ -68,8 +68,9 @@ decision it led to, in date order.
 
 ## Methods and results
 
-Methods and results will be published in a blog article:
-[**Methods and Results**](https://akey7.github.io/posts/aliciadata-vision).
+Methods and results will be published in a blog article, **Methods and Results**.
+<!-- TODO(human): add the blog post URL once the post is published. -->
+
 
 ## License
 
