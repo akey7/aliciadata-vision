@@ -2,7 +2,7 @@
 
 <!-- Draft of the "Methods and Results" post. Plan: docs/DECISION_LOG.md, "Blog post plan";
 rules: CLAUDE.md, "Project scope". Every number traces to a section of
-figures_and_tables/RESULTS_TABLE.md, noted in a comment beside it ("RT §N").
+figures_and_tables/RESULTS_TABLE.md.
 Images are referenced by file name, relative to figures_and_tables/; adjust the paths when
 publishing. TODO(human): replace every "TODO-tag" (in the repository links and in
 "Reproducing it") with the release tag once it exists. -->
@@ -22,16 +22,16 @@ made the training images.*
 
 My goal was to classify 396 photographs of molecular diagrams that I took of printed pages
 of an organic chemistry textbook (McMurry, *Organic Chemistry*, 6th edition, 2003) and its
-study guide and solutions manual. <!-- RT §1 --> The models were trained only on larger,
+study guide and solutions manual. The models were trained only on larger,
 synthetic datasets: no model saw a photo during training or tuning. The synthetic data are
 exactly balanced between the two classes, and the photos nearly so (199 without a benzene
-ring, 197 with one). <!-- RT §1 --> This is a follow-up to
+ring, 197 with one). This is a follow-up to
 [a project I published in March 2025](https://akey7.github.io/posts/organicdl/). There, I
 trained a frozen, ImageNet-pretrained VGG16 with a small trained head on 300 photos and
-reached 76% accuracy on 110 held-out photos. <!-- RT §10 --> This time I wanted to train on
+reached 76% accuracy on 110 held-out photos. This time I wanted to train on
 synthetic data and to run a much more careful set of experiments. The best approach got
 89% of the 396 photos right (a majority vote of five models; a single model averaged 88%
-balanced accuracy). <!-- RT §4: 0.894; RT §3: 0.876 --> I generated the training images from molecules in
+balanced accuracy). I generated the training images from molecules in
 [ChEBI](https://www.ebi.ac.uk/chebi/) (Chemical Entities of Biological Interest), a free,
 curated database of small molecules, and drew them with the cheminformatics toolkit
 [RDKit](https://www.rdkit.org/). Every molecule was drawn twice, once in each notation, in
@@ -75,8 +75,6 @@ and tests run in continuous integration.
 | Test images | 1,680 |
 | Photos | 396 (199 / 197); McMurry, *Organic Chemistry* 6th ed. (2003) and its study guide |
 
-<!-- RT §1 -->
-
 *The data. A scaffold split keeps molecules that share a ring system in the same split, so
 the test molecules have ring systems the models never saw. Sources and further details are
 in the repository's
@@ -108,7 +106,6 @@ same network trained from scratch stays at 0.504. Without degradation its five s
 disagree widely on the photos (SD 0.133); with degradation they agree (SD 0.011) and the
 mean rises to 0.876, a gain of 0.158 (95% CI 0.137 to 0.180) in the comparison I declared in
 advance. Baselines: one fitted model with a 95% CI. CNNs: mean of five seeds ± one SD.*
-<!-- RT §2, §3, §5 (F1) -->
 
 ![Photo confusion matrices of the five-seed majority votes](fig04_photo_confusion.png)
 
@@ -116,7 +113,7 @@ advance. Baselines: one fitted model with a 95% CI. CNNs: mean of five seeds ± 
 positives: photos without a benzene ring called "benzene". Full fine-tuning makes 75 false
 positives and 5 false negatives; with degradation, 35 and 7, and 89.4% of the photos are
 right. The network trained from scratch calls nearly every photo "no ring" (181 false
-negatives).* <!-- RT §4 -->
+negatives).*
 
 ![Learning curves on the synthetic test set and the photos](fig05_learning_curves.png)
 
@@ -126,7 +123,7 @@ beats training from scratch by 0.154 (95% CI 0.143 to 0.164). The gap is largest
 little data (0.742 vs 0.535 at 50 molecules per class) and almost gone with the full set
 (0.965 vs 0.957). Right, photos: without degradation, scores stay near chance below the full
 set. With degradation, 250 molecules per class already reach 0.789, above full-data
-training without degradation (0.718), and 500 reach 0.856.* <!-- RT §5 (F4), §6 -->
+training without degradation (0.718), and 500 reach 0.856.*
 
 ![Grad-CAM localization scores](fig06_gradcam_scores.png)
 
@@ -139,7 +136,6 @@ weights it falls to 0.034, so the maps depend on what the network learned. Right
 the share of attention in the image's border band, which covers 51.5% of the image. For
 correct "benzene" calls it is 0.384 without degradation and 0.277 with it, so the
 degraded-trained model looks more at the middle of the photo and less at the edges.*
-<!-- RT §5 (F3), §7 -->
 
 ![Grad-CAM overlays on synthetic test images, model trained with degradation](fig07_gradcam_examples_resnet18_full_mixed_degrade.png)
 
@@ -155,7 +151,6 @@ an effect in the training degradation. On the corruptions that do not, training 
 degradation still helps: 0.911 vs 0.878 on average, a gain of 0.033 (95% CI 0.030 to 0.036)
 in the comparison I declared in advance, much of it from salt-and-pepper noise (0.825 vs
 0.663). Heavy line thickening fills the rings into solid blobs, so both models fail there.*
-<!-- RT §5 (F2), §8 -->
 
 ## Analysis
 
@@ -181,8 +176,6 @@ Photos wrong under either vote: 92. Wrong under both: 30; wrong only without deg
 | `poor_photo_quality` | 2 | 0 | 3 | 5 |
 | `close_up_scale` | 1 | 0 | 0 | 1 |
 
-<!-- RT §9 -->
-
 I went through all 92 photos that either fully fine-tuned model got wrong and gave each one
 error category. `ring_adjacent_label` is any error where lines and/or letters sit close to
 a ring, benzene or not; my review suggested that this clutter confuses the CNNs. The other
@@ -200,11 +193,11 @@ correct photos; the shortcut is a hypothesis, not a tested result.
 ## Discussion
 
 Training on degraded synthetic data took me from 76% on these textbook photos in my 2025
-project to 89% now. <!-- RT §10, §4 --> The two setups differ, so this is not a head-to-head
+project to 89% now. The two setups differ, so this is not a head-to-head
 comparison. The earlier model trained on 300 photos and was tested once on 110 others; the
 current models never saw a photo, were tested on all 396 photos (a subset of the earlier
 410), and the 89% is a majority vote of five models (a single model averaged 88% balanced
-accuracy). <!-- RT §10, §4, §3 --> The bigger lesson is what helped: ImageNet pretraining
+accuracy). The bigger lesson is what helped: ImageNet pretraining
 was needed to transfer to the photos at all, and degradation during training made that
 transfer large and stable across seeds.
 
