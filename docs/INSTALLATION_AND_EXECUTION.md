@@ -681,13 +681,14 @@ in `configs/figures/blog.yaml`.
 uv run python -m aliciadata_vision.evaluation.blog_figures --config configs/figures/blog.yaml
 ```
 
-This writes `fig01_*.png` to `fig09_*.png` and `FIGURES.md`, plus the error-review
+This writes `fig00_*.png` to `fig09_*.png` and `FIGURES.md`, plus the error-review
 outputs (`fig10_error_categories.png`, `ERROR_REVIEW.md`; section 3.4) from
 `reviews/photo_errors.csv`. `FIGURES.md` lists each figure, what it shows, and the files it
 was drawn from. No figure shows a textbook
 photograph. The photo results appear only as numbers, because publishing the photos is a
-copyright decision. Figure 2 runs the stage F1 degradation on the CPU, so the `kornia`
-dependency of training is needed.
+copyright decision. Figure 0 renders benzene in both notations with RDKit and the font
+files under `data/raw/fonts/`. Figure 2 runs the stage F1 degradation on the CPU, so the
+`kornia` dependency of training is needed.
 
 Existing figures are not replaced unless you add `--overwrite`. To redraw some figures
 only, add, for example, `--only gap learning_curves`. `FIGURES.md` is rewritten only when

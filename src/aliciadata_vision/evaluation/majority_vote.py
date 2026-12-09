@@ -121,7 +121,9 @@ REVIEWS_DIR = "reviews"
 REVIEW_COLUMNS: tuple[str, ...] = ("image_id", "error_category", "notes")
 # The last two were added on 2026-12-07, before any photo was categorized, from the stage F3
 # Grad-CAM review: close-up crops where the ring is larger than any training ring (false
-# negatives), and atom labels next to a non-benzene ring (suspected false-positive shortcut).
+# negatives), and lines and/or letters close to any ring, benzene or not, for a false
+# positive or negative (the definition as the human applied it; docs/SYSTEM_ARCHITECTURE.md
+# section 10).
 ERROR_CATEGORIES: tuple[str, ...] = (
     "caption_text",
     "unusual_depiction",

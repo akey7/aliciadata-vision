@@ -12,6 +12,9 @@ Grad-CAM scores).
 
 Figures (file names in ``figures_and_tables/``):
 
+0. ``fig00_benzene_notation.png``: benzene drawn in the two notations the renders use
+   (Kekulé and a circle inside the hexagon), with the renderer's default settings and no
+   randomization, for readers who are not chemists.
 1. ``fig01_synthetic_examples.png``: training renders per class and aromatic depiction
    style, drawn at random with the config's seed (not hand-picked).
 2. ``fig02_degradation_examples.png``: one render per class and style, clean and after
@@ -41,6 +44,7 @@ Existing figures are not replaced unless ``--overwrite`` is given.
 from __future__ import annotations
 
 import argparse
+import io
 import logging
 import math
 import re
@@ -59,9 +63,12 @@ from matplotlib.figure import Figure
 from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from aliciadata_vision.data.config import load_data_config
+from aliciadata_vision.data.config import AromaticStyle, RenderConfig, load_data_config
 from aliciadata_vision.data.datasets import load_image_metadata
+from aliciadata_vision.data.depiction import RenderParams, render_molecule
+from aliciadata_vision.data.molecules import compile_query
 from aliciadata_vision.data.preprocess import Preprocessor, load_preprocess_config
+from aliciadata_vision.data.render_molecules import resolve_fonts
 from aliciadata_vision.evaluation.attribution import OUTPUT_SUBDIR as ATTRIBUTION_SUBDIR
 from aliciadata_vision.evaluation.attribution import SHEETS_SUBDIR
 from aliciadata_vision.evaluation.error_review import (
@@ -239,6 +246,72 @@ def color(k: int) -> str:
 def slug(text: str) -> str:
     """A file-name-safe version of ``text``."""
     return re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_")
+
+
+# ---------------------------------------------------------------------------------------
+# Figure 0: benzene in both notations
+# ---------------------------------------------------------------------------------------
+
+BENZENE_SMILES = "c1ccccc1"
+NOTATION_TITLES: dict[AromaticStyle, str] = {
+    "kekule": "Kekulé structure\n(alternating double bonds)",
+    "circle": "Aromatic circle\n(circle inside the hexagon)",
+}
+
+
+def default_params(render: RenderConfig, style: AromaticStyle) -> RenderParams:
+    """Rendering parameters with every randomization family off: ``render.defaults``.
+
+    The defaults are close to the ACS Document 1996 style (docs/SYSTEM_ARCHITECTURE.md,
+    section 6): no rotation or mirror image, standard line width and bond spacing.
+    """
+    d = render.defaults
+    return RenderParams(
+        aromatic_style=style,
+        depictor=d.depictor,
+        rotation_deg=d.rotation_deg,
+        mirror=d.mirror,
+        line_width_fraction=d.line_width_fraction,
+        bond_offset_fraction=d.bond_offset_fraction,
+        font_index=d.font_index,
+        font_size_fraction=d.font_size_fraction,
+        explicit_methyl=d.explicit_methyl,
+        explicit_carbons=d.explicit_carbons,
+        comic=d.comic,
+        padding=d.padding,
+        circle_radius_fraction=d.circle_radius_fraction,
+    )
+
+
+def notation_images(
+    render: RenderConfig, font_path: Path, smarts: str, smiles: str = BENZENE_SMILES
+) -> list[tuple[npt.NDArray[np.uint8], str]]:
+    """Render ``smiles`` once per notation with the default (non-random) settings.
+
+    Returns:
+        ``(image (H, W) uint8, title)`` per style in :data:`NOTATION_TITLES` order.
+    """
+    query = compile_query(smarts)
+    tiles: list[tuple[npt.NDArray[np.uint8], str]] = []
+    for style, title in NOTATION_TITLES.items():
+        rendered = render_molecule(
+            smiles,
+            default_params(render, style),
+            render=render,
+            font_path=font_path,
+            query=query,
+        )
+        with Image.open(io.BytesIO(rendered.png)) as image:
+            tiles.append((np.asarray(image.convert("L"), dtype=np.uint8), title))
+    return tiles
+
+
+def notation_figure(tiles: Sequence[tuple[npt.NDArray[np.uint8], str]]) -> Figure:
+    """Figure 0: the same molecule in each notation, side by side."""
+    figure = image_grid([list(tiles)], tile_inches=2.2)
+    for axis in figure.axes:
+        axis.title.set_fontsize(9)
+    return figure
 
 
 # ---------------------------------------------------------------------------------------
@@ -593,6 +666,11 @@ def gradcam_figure(
 # ---------------------------------------------------------------------------------------
 
 
+# Appended to the panel title of a corruption kind that has a similar effect in the
+# photo-like training degradation (the ``f1_overlap`` column of ``curves.csv``).
+OVERLAP_MARK = " *"
+
+
 def severity_text(value: float) -> str:
     """Compact severity label (``15``, ``0.05``)."""
     return f"{value:g}"
@@ -602,8 +680,8 @@ def robustness_figure(curves: pd.DataFrame, experiments: dict[str, str]) -> Figu
     """Figure 8: one panel per corruption kind, balanced accuracy against severity.
 
     Severities are evenly spaced positions in the order of the robustness config (mildest
-    first); dashed lines are each experiment's clean accuracy. Kinds marked "(in F1)"
-    overlap the training degradation.
+    first); dashed lines are each experiment's clean accuracy. Kinds marked
+    :data:`OVERLAP_MARK` have a similar effect in the photo-like training degradation.
     """
     kinds = [str(k) for k in dict.fromkeys(curves["kind"]) if str(k) != "clean"]
     n_cols = 5
@@ -649,7 +727,7 @@ def robustness_figure(curves: pd.DataFrame, experiments: dict[str, str]) -> Figu
         axis.set_xticks(np.arange(len(ticks)), ticks, fontsize=7)
         if len(ticks) == 1:
             axis.set_xlim(-0.5, 0.5)
-        axis.set_title(kind.replace("_", " ") + (" (in F1)" if overlap else ""), fontsize=9)
+        axis.set_title(kind.replace("_", " ") + (OVERLAP_MARK if overlap else ""), fontsize=9)
         style_axis(axis)
     for axis in axes[len(kinds) :]:
         axis.set_axis_off()
@@ -658,7 +736,8 @@ def robustness_figure(curves: pd.DataFrame, experiments: dict[str, str]) -> Figu
         axes[r * n_cols].set_ylabel("Balanced accuracy", fontsize=8)
     axes[0].legend(fontsize=7, frameon=False, loc="lower left")
     figure.suptitle(
-        "Synthetic test split under test-time corruptions (5-seed mean, 95% CI; dashed: clean)",
+        "Synthetic test split under test-time corruptions (5-seed mean, 95% CI; dashed: "
+        f"clean;{OVERLAP_MARK}: similar effect in the training degradation)",
         fontsize=9,
         color=TEXT_SECONDARY,
     )
@@ -837,6 +916,7 @@ def error_review_outputs(
 
 
 FIGURE_KEYS: tuple[str, ...] = (
+    "notation",
     "examples",
     "degradation",
     "gap",
@@ -889,6 +969,24 @@ def run(
 
     written: list[Written] = []
     evaluation = output_dir / EVALUATION_SUBDIR
+
+    if "notation" in keys:
+        data_config = load_data_config(resolve_config_path(config.data_config))
+        render = data_config.render
+        fonts = resolve_fonts(render, data_dir)
+        tiles = notation_images(
+            render, fonts[render.defaults.font_index].path, data_config.labeling.positive_smarts
+        )
+        name = "fig00_benzene_notation.png"
+        _save(notation_figure(tiles), out_dir / name, config.dpi, overwrite)
+        written.append(
+            Written(
+                name,
+                "Benzene in Kekulé and aromatic-circle notation, drawn by the renderer with "
+                "its default settings (no randomization).",
+                (config.data_config.as_posix(),),
+            )
+        )
 
     if "examples" in keys or "degradation" in keys:
         data_config = load_data_config(resolve_config_path(config.data_config))

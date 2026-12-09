@@ -1485,3 +1485,62 @@ the shortcut.
   categories between the votes.
 - **One category per photo:** the two votes share one file, so a photo wrong under both gets
   a single category, even if the two models failed for different reasons.
+
+---
+
+## 2026-12-09
+
+### `ring_adjacent_label`: the definition as applied
+
+**Procedure.** The human described how the category was actually assigned when the 92
+errors were categorized (2026-12-08): to any error, false positive or false negative, where
+lines and/or letters sit close to a ring, whether the ring is a benzene ring or not. The
+definition recorded on 2026-12-07 ([Error categories added](#error-categories-added)) was
+narrower: atom labels next to a non-benzene ring, as the suspected false-positive shortcut.
+
+**Results.** No category changed, so every count in
+[Error review recorded](#error-review-recorded) and RESULTS_TABLE.md §9 stands. Under the
+definition as applied, the one false negative in the category (`benzene_ring.9801`,
+without degradation) fits it; under the 2026-12-07 wording it did not, which had been left
+open.
+
+**Decision.** The definition as applied is the category's definition. The category was
+chosen because a human review suggested that lines and letters near a ring confuse the
+networks. Architecture §10 and LIMITATIONS.md are updated to it.
+
+**Limitations.**
+- **Written down after the categories were assigned.** It records what was done, not a
+  rule fixed beforehand.
+- **Broader than the shortcut it was meant to flag.** It no longer separates labels next to
+  a non-benzene ring (the suspected false-positive shortcut) from clutter near a benzene
+  ring. The shortcut stays a hypothesis, and category counts are still not rates (only
+  errors were categorized).
+
+**Now:** [architecture §10, "Optional error categories"](SYSTEM_ARCHITECTURE.md#optional-error-categories).
+
+### Blog post plan
+
+**Decision.** The "Methods and Results" post is short and written in the first person (the
+human), for a general data-science audience: results first, engineering second. It points
+to this repository for every detail.
+- **Outline:** introduction; methods (two short paragraphs and the dataset table of
+  RESULTS_TABLE.md §1); results (the figures with captions); analysis (the error review);
+  discussion, ending with a four-sentence caveats paragraph that links to LIMITATIONS.md.
+- **No stage letters.** Each step is named by what it does (the classical baselines, the
+  simple CNN, the ResNet-18 regimes, the majority vote, photo-like degradation, robustness,
+  Grad-CAM, learning curves).
+- **Headline number:** 89% is the 5-seed majority vote of ResNet-18 full fine-tuning with
+  degradation (photo accuracy and balanced accuracy both 0.894). The same sentence gives
+  the single-model figure (seed-mean balanced accuracy 0.876).
+- **Earlier study.** The post compares with the human's 2025 study (VGG16, trained on
+  photos, 0.7636 accuracy on 110 test photos) as a different setup, not a like-for-like
+  comparison. The current 396 photos are a subset of that study's 410. Its numbers and
+  source are in RESULTS_TABLE.md §10.
+- **Figures:**
+  - a new figure 0 shows benzene in both notations, drawn with the render defaults;
+  - fig08 marks the corruptions that overlap the training degradation with an asterisk
+    instead of "(in F1)";
+  - fig09 (exploratory, six points) is left out of the post;
+  - of fig07, only the panel with degradation is shown.
+- **Draft:** `figures_and_tables/BLOG_DRAFT.md`. CLAUDE.md, "Project scope", records these
+  rules.
