@@ -13,18 +13,25 @@ from matplotlib.figure import Figure
 from PIL import Image
 from pydantic import ValidationError
 
+from aliciadata_vision.data.config import RenderConfig
+from aliciadata_vision.data.render_molecules import resolve_fonts
 from aliciadata_vision.evaluation.blog_figures import (
     FIGURE_KEYS,
     MANIFEST_FILE,
+    NOTATION_TITLES,
+    OVERLAP_MARK,
     BlogFiguresConfig,
     baseline_bars,
     confusion_counts,
     confusion_figure,
+    default_params,
     degrade_examples,
     gap_figure,
     gradcam_figure,
     learning_curve_figure,
     load_blog_figures_config,
+    notation_figure,
+    notation_images,
     one_row,
     relation_figure,
     robustness_figure,
@@ -313,6 +320,40 @@ def test_figure_builders_return_figures() -> None:
     assert sum(a.axison for a in figures[4].axes) == 2
 
 
+def test_robustness_panels_mark_kinds_in_the_training_degradation() -> None:
+    figure = robustness_figure(_curves(), EXPERIMENTS)
+    titles = [a.get_title() for a in figure.axes if a.axison]
+    assert titles == [f"blur{OVERLAP_MARK}", "hflip"]
+    assert all("F1" not in t for t in titles)
+
+
+def test_default_params_use_render_defaults() -> None:
+    render = RenderConfig()
+    params = default_params(render, "circle")
+    assert params.aromatic_style == "circle"
+    assert params.rotation_deg == render.defaults.rotation_deg
+    assert params.mirror is render.defaults.mirror
+    assert params.line_width_fraction == render.defaults.line_width_fraction
+    assert params.comic is render.defaults.comic
+
+
+def test_notation_images_render_benzene_in_both_styles(tmp_path: Path) -> None:
+    render = RenderConfig()
+    (font,) = resolve_fonts(render, tmp_path)  # RDKit's bundled font
+    tiles = notation_images(render, font.path, "c1ccccc1")
+    assert [title for _, title in tiles] == list(NOTATION_TITLES.values())
+    kekule, circle = (image for image, _ in tiles)
+    for image in (kekule, circle):
+        assert image.shape == (render.image_size, render.image_size)
+        assert image.dtype == np.uint8
+        assert image.min() < 128 < image.max()  # ink on paper
+    # The two notations are different drawings, and each is deterministic.
+    assert not np.array_equal(kekule, circle)
+    again = notation_images(render, font.path, "c1ccccc1")
+    np.testing.assert_array_equal(again[0][0], kekule)
+    assert isinstance(notation_figure(tiles), Figure)
+
+
 def test_learning_curve_figure_rejects_missing_regime() -> None:
     with pytest.raises(ValueError, match="regime 'r3'"):
         learning_curve_figure(_points(), {"r3": "R3"})
@@ -417,6 +458,7 @@ def test_run_writes_every_figure_and_the_manifest(tmp_path: Path) -> None:
     assert "A vs B" in review_table
     manifest = (out_dir / MANIFEST_FILE).read_text(encoding="utf-8")
     assert "fig05_learning_curves.png" in manifest
+    assert "fig00_benzene_notation.png" in manifest
     assert "`output/learning_curves/lc/points.csv`" in manifest
     assert "`data/processed/tiny/image_metadata.csv`" in manifest
     # Nothing was written next to the inputs.
