@@ -1,0 +1,87 @@
+# Small development dataset: same pipeline and label definition as default.yaml, sized so
+# a full generation run takes seconds. For writing and debugging code, not for results.
+
+name: chebi_v2_dev
+data_version: "2"
+seed: 20261203
+
+source:
+  name: chebi
+  path: raw/chebi/chebi_lite_3_stars.sdf.gz
+  release: "2026-11-05 (SDF folder file date; downloaded 2026-12-03)"
+  sha256: beeb452b401d9a4ad9890c7aab527c03ae1b06c0e1d1ba36ea79d972d2b9f09a
+  id_property: "ChEBI ID"
+  name_property: "ChEBI NAME"
+
+filters:
+  allowed_elements: [C, H, N, O, S, P, F, Cl, Br, I]
+  min_heavy_atoms: 3
+  max_heavy_atoms: 40
+  keep_largest_fragment: true
+  exclude_radicals: true
+  dedupe_key: inchikey_connectivity
+
+labeling:
+  positive_smarts: "c1ccccc1"
+  aromaticity_model: rdkit_default
+  audit_aromaticity_model: simple
+
+sampling:
+  molecules_per_class: 500
+  heavy_atom_bin_width: 5
+  match_ring_count: true
+  ring_count_cap: 4
+  min_hard_negative_fraction: 0.3
+  # Data version 2: exact share of negatives with an aromatic ring (pyridine, thiophene,
+  # ...), so "has an aromatic ring" cannot separate the classes. null = version-1 sampling.
+  # Same value as default.yaml, so dev negatives look like the experiment's negatives.
+  aromatic_negative_fraction: 0.65
+
+split:
+  strategy: scaffold
+  # Single-ring molecules (benzene, cyclohexane, pyridine, ...) are split one by one.
+  single_ring_scaffolds: per_molecule
+  train_fraction: 0.70
+  val_fraction: 0.15
+  test_fraction: 0.15
+
+# Same rendering settings as default.yaml: two renders per molecule, one Kekule and one
+# circle image each, so the depiction-style training conditions can be tried on dev.
+render:
+  version: "2"
+  image_size: 256
+  renders_per_molecule: 2
+  aromatic_styles: [kekule, circle]
+  style_assignment: balanced
+  atom_palette: bw
+  stereo: strip
+  fonts:
+    - {path: raw/fonts/LiberationSans-Regular.ttf, sha256: 76d04c18ea243f426b7de1f3ad208e927008f961dc5945e5aad352d0dfde8ee8}
+    - {path: raw/fonts/LiberationSerif-Regular.ttf, sha256: 058ea80864aef09a23f45cbec2bb5400bc3dfbdea01c3f10538a21fcb497fb74}
+    - {path: raw/fonts/DejaVuSans.ttf, sha256: 7da195a74c55bef988d0d48f9508bd5d849425c1770dba5d7bfc6ce9ed848954}
+    - {path: raw/fonts/CourierPrime-Regular.ttf, sha256: 6cc9525b1334047445cba53f323e810331acfdf59f18f4008397d13137737b91}
+  # Thinnest bond line in pixels, and RDKit's font-size clamp in pixels.
+  min_line_width_px: 1.0
+  font_px_limits: [4, 64]
+  defaults:
+    rotation_deg: 0.0
+    mirror: false
+    depictor: rdkit
+    line_width_fraction: 0.042
+    bond_offset_fraction: 0.18
+    font_index: 0
+    font_size_fraction: 0.6
+    explicit_methyl: false
+    explicit_carbons: false
+    comic: false
+    padding: 0.05
+    circle_radius_fraction: 0.62
+  randomization:
+    layout: {enabled: true, rotation_deg: [0.0, 360.0], mirror_probability: 0.5, depictors: [rdkit]}
+    lines: {enabled: true, width_fraction: [0.03, 0.08]}
+    bond_spacing: {enabled: true, offset_fraction: [0.12, 0.25]}
+    font: {enabled: true, size_fraction: [0.5, 0.8]}
+    atom_labels: {enabled: true, explicit_methyl_probability: 0.2, explicit_carbon_probability: 0.1}
+    comic: {enabled: true, probability: 0.1}
+    canvas: {enabled: true, padding: [0.03, 0.20]}
+    circle: {enabled: true, radius_fraction: [0.55, 0.70]}

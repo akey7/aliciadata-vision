@@ -1,0 +1,13 @@
+# ResNet-18, regime (a): ImageNet weights frozen, only a new linear head is trained
+# (docs/SYSTEM_ARCHITECTURE.md, section 7, "Transfer learning").
+# Schema: aliciadata_vision.models.networks.ResNetConfig.
+
+kind: resnet
+name: resnet18_frozen
+arch: resnet18
+# Gray copied to 3 channels and ImageNet-normalized (configs/preprocess/default.yaml).
+in_channels: 3
+pretrained: true
+# Frozen layers keep their ImageNet BatchNorm statistics (evaluation mode throughout).
+trainable: head
+dropout: 0.2

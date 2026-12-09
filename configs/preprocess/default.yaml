@@ -1,0 +1,19 @@
+# Shared preprocessing for synthetic renders and textbook photos (identical for both).
+# Schema: aliciadata_vision.data.preprocess.PreprocessConfig.
+# See docs/SYSTEM_ARCHITECTURE.md, section 6.
+
+# torchvision's ImageNet backbones were trained at 224 x 224.
+image_size: 224
+# No contrast step by default: the photos were already contrast-adjusted by hand before the
+# pipeline, and the renders are black on white. autocontrast/binarize are options for
+# later, declared conditions.
+contrast: none
+autocontrast_cutoff: 0.0
+binarize_threshold: null
+# Bicubic averages over source pixels when shrinking, so thin bond lines fade, not vanish.
+resample: bicubic
+# White padding, like paper and the renders' background.
+pad_value: 255
+# Gray copied to 3 channels and ImageNet-normalized, for the pretrained backbones.
+channels: 3
+normalize: imagenet

@@ -20,7 +20,7 @@ These hold even if the human asks otherwise in-session (e.g., "just commit this,
 7. **Never place API keys or tokens in Python source code, YAML configs, notebooks, or CI workflow files under any circumstances.** Always read them from environment variables loaded from `.env` (locally) or GitHub Actions secrets (in CI). This explicitly overrides vendor documentation that shows hard-coding keys for simplicity.
 8. **Dependencies are managed exclusively by `uv`.** Never create or maintain `requirements.txt`, `requirements-*.txt`, `setup.py`, `setup.cfg`, `environment.yml`, `Pipfile`, `poetry.lock`, or any other non-uv dependency mechanism, and never suggest `pip install` / `conda install` in code, docs, or CI. Never hand-edit `uv.lock`.
 9. **Never fabricate results.** Do not write metric values, accuracy numbers, figures, or claims about experimental outcomes into `README.md`, `docs/`, notebooks, docstrings, or comments unless the human has supplied those numbers from a run they performed. Use clearly marked placeholders (e.g., `<!-- TODO(human): insert result from output/... -->`) instead.
-10. **Never label, relabel, or "correct" the textbook photographs.** Their labels, and the human's manual review of the model's classifications, are the ground truth for the case study. If a label or review outcome looks wrong, say so and let the human decide. Never encode a correction in code, configs, or notebooks (e.g., a hard-coded override list or a filter that drops "hard" photos).
+10. **Never label, relabel, or "correct" the textbook photographs.** Their labels (the class folders the human sorted them into, §10), and any error categories the human records, are the ground truth for the case study. If a label or error category looks wrong, say so and let the human decide. Never encode a correction in code, configs, or notebooks (e.g., a hard-coded override list or a filter that drops "hard" photos).
 
 **Additional guardrail** (derived from rules 5–7): **don't read or print `.env` contents** into the conversation. Refer to variable *names* only. If you need to know whether a variable is set, ask the human. Environment variable names currently expected (all optional; the project must run without any of them):
 
@@ -82,13 +82,19 @@ aliciadata-vision/
 ├── configs/                    # Model and experiment configurations in YAML
 ├── data/                       # (gitignored, HUMAN-ONLY — Hard Restriction 3)
 │   ├── raw/, interim/, processed/   # source molecules and synthetic RDKit renderings + split manifests
-│   └── textbook_photos/             # ~400 textbook photographs (case-study set), labeled by class folder
+│   └── textbook_photos/             # 396 textbook photographs (case-study set), labeled by class folder
 │       ├── 0_non_benzene_ring/      #   negative class, e.g., non_benzene_ring.0015.jpg
 │       └── 1_benzene_ring/          #   positive class, e.g., benzene_ring.0060.jpg
 ├── output/                     # (gitignored, HUMAN-ONLY — Hard Restriction 2) checkpoints, metrics, figures, run logs
 ├── docs/
 │   ├── INSTALLATION_AND_EXECUTION.md  # How to obtain data, install, and execute
-│   └── SYSTEM_ARCHITECTURE.md         # How the various modules work together
+│   ├── SYSTEM_ARCHITECTURE.md         # How the various modules work together (current design)
+│   └── DECISION_LOG.md                # Dated experiments, results, and decisions
+├── figures_and_tables/         # Committed figures and tables for the blog post (public)
+│   ├── RESULTS_TABLE.md        # Frozen numbers for the blog post, with sources
+│   ├── LIMITATIONS.md          # Caveats collected from the docs, for the post
+│   └── fig*.png, FIGURES.md, ERROR_REVIEW.md   # Written by ...evaluation.blog_figures
+├── reviews/                    # HUMAN-OWNED error categories (photo_errors.csv); code only reads
 ├── src/
 │   └── aliciadata_vision/
 │       ├── data/               # Dataset generation, labeling, and splitting
@@ -113,6 +119,52 @@ aliciadata-vision/
 
 ---
 
+## Project scope (narrowed 2026-12-07)
+
+This is a personal CNN project on a dataset the human gathered, not an attempt to advance the state of the art. Its end product is one **"Methods and Results" blog post**. The scope is now what that post needs. The Hard Restrictions are unchanged.
+
+**Questions already answered** (frozen numbers and sources in `figures_and_tables/RESULTS_TABLE.md`; method in `docs/SYSTEM_ARCHITECTURE.md`; each stage's results and caveats in `docs/DECISION_LOG.md`):
+
+1. Can CNNs trained only on RDKit renders classify textbook photos? Baselines, small CNN, and ResNet-18 frozen / partial / full / scratch (stages B–D, with the seed vote, stage E).
+2. Does photo-like degradation during training close the synthetic-to-real gap? (F1)
+3. What does ImageNet pretraining buy as training data shrink, and how little data is enough? (F4 learning curves)
+4. Does the model attend to the ring? (F3 Grad-CAM)
+5. How robust are the models to test-time corruptions? (F2)
+
+**The post's outline** (the human writes it; the code and docs support it):
+
+1. The question, and why benzene is a good toy problem
+2. The data: ChEBI → RDKit renders (scaffold split, two depiction styles); the photo set and how it was labeled
+3. Method: leakage-safe splits, baselines, ResNet-18 regimes, degradation, statistics
+4. Results: photo gap → degradation → learning curves → Grad-CAM → robustness
+5. What went wrong, and what the errors look like (error review)
+6. Limitations and what to try next
+7. Reproducing it (repository, tagged commit)
+
+**In scope from now on:**
+
+- Keeping `figures_and_tables/RESULTS_TABLE.md` correct: numbers only from the human's runs, each with its source file under `output/`.
+- The figures script `aliciadata_vision.evaluation.blog_figures` (config `configs/figures/blog.yaml`). It reads existing outputs and writes the post's figures and `FIGURES.md` to `figures_and_tables/`. Claude edits the code; the human runs it. Figures of the textbook photos are the human's decision (copyright); default to synthetic images.
+- Support for the error review (outline item 5): reading the human's `reviews/photo_errors.csv` (shared by the two full fine-tuning votes; Claude wrote it once as a blank template on 2026-12-07, and only the human edits it from then on) and tabulating categories with `aliciadata_vision.evaluation.error_review`, as in §10.
+- The limitations summary, `figures_and_tables/LIMITATIONS.md`, which collects the caveats already in the docs. Keep it in step with them; it adds no results of its own.
+- Documentation cleanup: remove stale "(planned)" markers, resolve or remove `TODO(human)` placeholders with the human, keep CI green.
+- Small corrections or re-runs needed to make a quoted number right.
+
+**Out of scope unless the human reopens it** (the rest of this file describes them as design goals; read those parts as a wishlist, not a to-do list):
+
+- per-family degradation ablation and render-time randomization ablations;
+- a held-out scaffold-family test, a second renderer, other unseen-style distribution shifts;
+- attribution methods other than Grad-CAM;
+- other backbones, more learning-curve regimes, hyperparameter tuning per training-set size;
+- few-shot fine-tuning on photos, threshold calibration, or any other use of the photos for training;
+- new subpackages or dependencies.
+
+Do not start these or propose them unprompted. If one comes up as a natural "what to try next" item, mention it in one line, for the post's outline item 6.
+
+The scientific and engineering rules in the rest of this file still apply to any code, config, test, or doc that is touched.
+
+---
+
 ## Scientific design principles (data/ML science first)
 
 The task — classifying 2D molecular diagrams as **(1) containing a benzene ring (including substituted benzenes)** vs **(2) containing no benzene ring** — is deliberately simple. The value of the project is in *how rigorously* it is studied. Every design choice should be defensible to a skeptical ML reviewer and a skeptical chemist.
@@ -120,11 +172,11 @@ The task — classifying 2D molecular diagrams as **(1) containing a benzene rin
 ### 0. Two data sources: do not conflate them
 | | **Synthetic training data** | **Textbook photographs (case study)** |
 |---|---|---|
-| Origin | Generated from molecule records with RDKit | Photographs of diagrams in old textbooks, taken by the human |
-| Size | As large as the experiment needs | ~400 images, class-balanced |
+| Origin | Generated from molecule records with RDKit | Photographs of diagrams in one textbook (McMurry, *Organic Chemistry*, 6th ed., 2003) and its study guide, taken by the human |
+| Size | As large as the experiment needs | 396 images (photo set v2: 199 non-benzene / 197 benzene) |
 | Labels | Computed from molecular structure (§1) | Assigned by the human through each photo's path and filename; no SMILES, no atom coordinates |
 | Role | Training, validation, synthetic test, controlled robustness studies | **Real-world, out-of-distribution evaluation** of models trained on synthetic data |
-| Who judges results | Automated metrics | Automated metrics **plus** the human's manual review of each classification (§10) |
+| Who judges results | Automated metrics | Automated metrics against the human's folder labels, **plus** the human's inspection of the errors (§10) |
 
 The central question is therefore **synthetic-to-real transfer**: how well do models trained only on clean, RDKit-rendered diagrams generalize to photographs of printed, aged, real-world diagrams, and what helps? Code must never assume that an image to be classified came from RDKit, has a SMILES string, or has known atom coordinates. Anything that needs those (structure-based labeling, ring masks, molecule-level splitting) applies to the synthetic data only.
 
@@ -148,7 +200,7 @@ Image classifiers on rendered diagrams can succeed for the wrong reasons. Design
 - **Molecule size / atom count / image density**: benzene-containing molecules may differ systematically in size. Record these as metadata and report performance stratified by them; consider matched sampling.
 - **Renderer artifacts**: font, line width, padding, canvas size, atom-label conventions, and coordinate-generation seed.
 - Keep **per-image metadata** (molecule ID, SMILES, label, rendering parameters, atom count, ring counts, scaffold) alongside every synthetic image so any result can be sliced after the fact.
-- **Photograph confounds** are different and matter more, because the set is small: source book, publication era, drawing convention (Kekulé vs circle vs hand-lettered atoms), surrounding text/captions/figure numbers, crop tightness, paper color and yellowing, lighting, focus, perspective, resolution, and capture device. If one class comes mostly from one book or era, the model (and the reported accuracy) may be keyed to that instead of benzene. There is **no per-photo metadata** beyond the class label, by design: the textbooks are documented once, as a common list of sources for the whole set (§10). So these confounds cannot be checked with stratified statistics. They are examined through the attribution overlays and the human review instead, and the docs should name them as a limitation.
+- **Photograph confounds** are different and matter more, because the set is small: source book, publication era, drawing convention (Kekulé vs circle vs hand-lettered atoms), surrounding text/captions/figure numbers, crop tightness, paper color and yellowing, lighting, focus, perspective, resolution, and capture device. If one class comes mostly from one book or era, the model (and the reported accuracy) may be keyed to that instead of benzene. There is **no per-photo metadata** beyond the class label, by design: the textbooks are documented once, as a common list of sources for the whole set (§10). So these confounds cannot be checked with stratified statistics. They are examined through the attribution overlays and the error review (contact sheets of misclassified photos) instead, and the docs should name them as a limitation.
 
 ### 4. Baselines before deep learning
 Every deep model is compared against, at minimum:
@@ -169,7 +221,7 @@ Every deep model is compared against, at minimum:
   - *photo-realistic degradation* augmentations at training time: paper texture and tint, uneven lighting and shadows, perspective warp, blur, sensor noise, JPEG compression, halftone/print artifacts, bleed-through, and distractor text near the diagram.
   Each family should be switchable on and off independently so its contribution can be measured (ablation).
 - **Augmentation parameters must be justified without looking at photo-set performance** (e.g., from the physics of printing and photography, or from a small set of photos the human sets aside up front as a "look but don't score" reference). Note in the docs which was used.
-- Report photo-set results as a **confusion matrix plus per-image predictions**, not only summary metrics; with ~400 images, individual errors are interpretable and are the input to the human review (§10).
+- Report photo-set results as a **confusion matrix plus per-image predictions**, not only summary metrics; with ~400 images, individual errors are interpretable and are the input to the error review (§10).
 
 ### 7. Robustness
 Evaluate trained models (without retraining) under controlled, parameterized shifts on the synthetic test set, each at multiple severities:
@@ -182,7 +234,7 @@ Report degradation curves (metric vs severity), not just a single number. Traini
 ### 8. Interpretability, evaluated quantitatively where ground truth exists
 - Use Captum (Grad-CAM / Integrated Gradients / occlusion) or equivalent, applied identically to synthetic and photo images.
 - **Synthetic images:** RDKit provides the 2D coordinates of every atom, so the true benzene ring location in each image is **known**. Use it: compute quantitative localization scores (e.g., pointing game, fraction of attribution mass inside the ring region, IoU with a ring mask) rather than only showing cherry-picked heatmaps.
-- **Photographs:** there are no atom coordinates. By default, interpretability on photos is qualitative and goes into the human review (§10): for each photo, the code saves an attribution overlay so the human can judge whether the model attended to the ring or to a confound (caption text, page edge, shadow). If the human later supplies ring bounding boxes or masks for the photos, the same localization scores should work on them without code changes. Design the localization functions to take a generic mask/box, not RDKit objects.
+- **Photographs:** there are no atom coordinates. By default, interpretability on photos is qualitative and goes into the error review (§10): for each photo, the code saves an attribution overlay so the human can judge whether the model attended to the ring or to a confound (caption text, page edge, shadow). If the human later supplies ring bounding boxes or masks for the photos, the same localization scores should work on them without code changes. Design the localization functions to take a generic mask/box, not RDKit objects.
 - Include sanity checks for attribution methods (e.g., model-parameter randomization test) so maps are shown to depend on the model.
 - When showing qualitative examples, select them by a documented rule (random, or stratified by correct/incorrect), never by hand-picking.
 
@@ -193,19 +245,19 @@ Report degradation curves (metric vs severity), not just a single number. Traini
 - Use paired tests where appropriate (e.g., McNemar's test on the same test set, or paired bootstrap) when claiming one model beats another, and correct for multiple comparisons when many are made.
 - Pre-declare the primary comparison and primary metric in the experiment config; everything else is labeled exploratory. The primary outcome for the case study is performance on the textbook photographs of models selected without them.
 
-### 10. Human review of photograph classifications
-The human manually reviews every photo-set classification. The code's job is to make that review fast, complete, and unbiased; it does not replace or second-guess it.
+### 10. Photo ground truth and error review
+**The class folders are the ground truth; there is no manual labelling step.** The human sorted every photo into its class folder, by the label definition in §1, before any model was trained. That sort is an independent judgment made blind to every model's output, so it is the only label the photos need. The code compares predictions with the folder label automatically and never asks the human to classify photos again (no labelling web UI, no blinded re-labelling pass, no per-photo judgment column). The code's job is to make the comparison complete and the errors easy to inspect; it does not replace or second-guess the folder labels.
 - **Labels come from the filesystem, not a CSV.** Each photo's label is the class folder it sits in under `data/textbook_photos/`:
   - `data/textbook_photos/0_non_benzene_ring/non_benzene_ring.0015.jpg` → label `0`, class name `non_benzene_ring`;
   - `data/textbook_photos/1_benzene_ring/benzene_ring_0060.jpg` → label `1`, class name `benzene_ring`.
 
   The loader builds an in-memory pandas DataFrame by traversing the directory (columns at least `image_id`, `file_path`, `label`, `class_name`), with `image_id` derived from the path relative to `data/textbook_photos/`. Do not require or create a manifest file in `data/`. If a persisted index is useful for reproducibility, the evaluation code writes it to the run directory in `output/` when the human runs it.
 - Parse the label from the class folder's integer prefix (`<int>_<class_name>`) and check it against the label mapping in config; fail loudly on folders that don't match, on unknown labels, on images outside a class folder, and on nested subfolders. **Take the label from the folder, never from the filename:** filename separators are inconsistent (`benzene_ring_0060` vs `non_benzene_ring.0015`), and `benzene_ring` is a substring of `non_benzene_ring`, so filename or substring matching would mislabel photos. Don't hard-code class folder names in library code; take them from config. Ignore hidden files (e.g., `.DS_Store`) and accept only configured image extensions (e.g., `.jpg`, `.jpeg`, `.png`, matched case-insensitively).
-- **Textbook sources** are a single list for the whole set, not per-photo data. Keep it in a config or docs file (the human supplies the titles), and show it in the docs and the review sheet header.
-- **Review outputs (written to `output/` when the human runs evaluation):** a per-image predictions table (`image_id`, `file_path`, true label, predicted label, probability, model/run ID), attribution overlays, and a browsable review sheet (e.g., a static HTML page or contact-sheet figures). The sheet groups images as true positives, true negatives, false positives, and false negatives, and shows the predicted probability beside each image.
-- **Blinding option:** provide a config option that hides the predicted label and probability in the review sheet, so the human can record their own judgment first, before seeing the model's answer.
-- **Review results come back as data, not edits:** the human records review notes (e.g., error category such as "caption text", "unusual depiction", "label ambiguous", "poor photo quality") in a separate review file they own. Analysis code may read that file to tabulate error categories, but must never modify the original labels.
-- Error analysis of the photo set is reported by category and with counts, not with hand-picked examples (see §8 on example selection).
+- **Textbook sources** are a single list for the whole set, not per-photo data. Keep it in a config or docs file (the human supplies the titles), and show it in the docs and the contact-sheet headers.
+- **Outputs (written to `output/` when the human runs evaluation):** a per-image predictions table (`image_id`, `file_path`, folder label, predicted label, probability, model/run ID), the outcome of each photo against its folder label (true/false positive/negative), and static contact-sheet figures (PNG) grouping photos as true positives, true negatives, false positives, and false negatives, with the predicted probability beside each image. Attribution overlays are added to these figures when the interpretability stage exists. Contact sheets are for looking at errors, not for labelling.
+- **Seed ensembles:** a multi-seed experiment may be summarized by a majority vote over its (odd number of) seeds, with thresholded metrics from the vote and rank metrics from the mean logit. Compute it for every regime of a comparison, not only the one that looks best on the photos.
+- **Optional error categories come back as data, not edits:** if the human wants to record why photos were misclassified (e.g., "caption text", "unusual depiction", "label ambiguous", "poor photo quality"), they do so in a separate review file they own (`reviews/<experiment>_vote.csv`, or the shared `reviews/photo_errors.csv` used for the blog post). Analysis code may read that file to tabulate error categories, but must never write to it, take labels from it, or modify the folder labels. If the models consistently disagree with a photo's folder label, list it among the errors and let the human decide (Hard Restriction 10).
+- Error analysis of the photo set is reported by outcome and category, with counts, not with hand-picked examples (see §8 on example selection).
 
 ---
 
@@ -236,8 +288,8 @@ The human manually reviews every photo-set classification. The code's job is to 
 
 ### Testing
 - `tests/unit/`: labeling (all SMARTS edge cases above), deduplication, scaffold splitting (assert **no molecule or scaffold leaks across splits**), transforms (shape/dtype/range), metric functions against hand-computed values, config validation, seeding determinism.
-- Photo-pipeline unit tests: directory-traversal indexing and validation (label parsing from folder prefixes, labels unaffected by filename separators or the `benzene_ring` / `non_benzene_ring` substring overlap, malformed or unknown class folders, images outside a class folder, nested subfolders, hidden files, unsupported extensions, mixed-case extensions, empty classes), EXIF orientation handling, aspect-preserving resize/pad, and the predictions table and review-sheet writers. Use small **synthetic stand-in images** created in `tmp_path` (e.g., rotated, tinted, or EXIF-tagged images generated by the test), never the real photographs.
-- `tests/integration/`: an end-to-end smoke test that generates a tiny synthetic dataset and a tiny fake "photo" set mirroring the real path/filename layout in a `tmp_path`, trains a tiny model for 1–2 epochs on CPU, evaluates it on both, and checks that the expected artifacts, including the review outputs, are produced. Tests must **never** read from or write to the real `data/` or `output/` directories — always `tmp_path` fixtures.
+- Photo-pipeline unit tests: directory-traversal indexing and validation (label parsing from folder prefixes, labels unaffected by filename separators or the `benzene_ring` / `non_benzene_ring` substring overlap, malformed or unknown class folders, images outside a class folder, nested subfolders, hidden files, unsupported extensions, mixed-case extensions, empty classes), EXIF orientation handling, aspect-preserving resize/pad, and the predictions table, majority vote, and contact-sheet writers. Use small **synthetic stand-in images** created in `tmp_path` (e.g., rotated, tinted, or EXIF-tagged images generated by the test), never the real photographs.
+- `tests/integration/`: an end-to-end smoke test that generates a tiny synthetic dataset and a tiny fake "photo" set mirroring the real path/filename layout in a `tmp_path`, trains a tiny model for 1–2 epochs on CPU, evaluates it on both, and checks that the expected artifacts, including the error-review outputs (contact sheets), are produced. Tests must **never** read from or write to the real `data/` or `output/` directories — always `tmp_path` fixtures.
 - Mark slow tests (`@pytest.mark.slow`) so CI can run the fast suite by default.
 - You write and update tests; the human runs them (Hard Restriction 4).
 
@@ -256,10 +308,12 @@ The human manually reviews every photo-set classification. The code's job is to 
 
 **Audience priority: data/ML science first, engineering second.** Write for a reader who cares first about experimental validity and second about code quality.
 
-- **`README.md`** — opens with a **~300-word abstract** that speaks to both scientific and engineering readers: the problem, why a "simple" task is a good testbed for data-constrained scientific imaging, the synthetic-to-real design (training on RDKit-generated diagrams, evaluating on ~400 labeled photographs from old textbooks with human review of every classification), the three pillars (transfer learning, robustness, interpretability), the rigor measures (leakage-controlled splits, baselines, multi-seed statistics, quantitative interpretability), and the engineering stack (PyTorch 2.14, uv, config-driven experiments, CI). Then: a short quick-start pointing to `docs/INSTALLATION_AND_EXECUTION.md`, a pointer to `docs/SYSTEM_ARCHITECTURE.md`, and a link to the **"Methods and Results"** article on the author's blog. That article does not exist yet: use a clearly marked placeholder link (`<!-- TODO(human): add blog URL -->`) and do not invent a URL or summarize results.
+- **`README.md`** — opens with a **~300-word abstract** that speaks to both scientific and engineering readers: the problem, why a "simple" task is a good testbed for data-constrained scientific imaging, the synthetic-to-real design (training on RDKit-generated diagrams, evaluating on 396 photographs from one textbook and its study guide, labeled by the human sorting them into class folders before any model was trained), the three pillars (transfer learning, robustness, interpretability), the rigor measures (leakage-controlled splits, baselines, multi-seed statistics, quantitative interpretability), and the engineering stack (PyTorch 2.14, uv, config-driven experiments, CI). Then: a short quick-start pointing to `docs/INSTALLATION_AND_EXECUTION.md`, a pointer to `docs/SYSTEM_ARCHITECTURE.md`, and a link to the **"Methods and Results"** article on the author's blog. Use only the URL the human supplies; never invent one. The abstract quotes one headline result (the F4 primary comparison) and points to `docs/DECISION_LOG.md` for the rest; keep it at about 300 words.
 - **`docs/INSTALLATION_AND_EXECUTION.md`** — how to obtain the source molecule data (source, license, and download/retrieval steps), install `uv`, `uv sync`, generate the synthetic dataset, run training/evaluation for each experiment config, run tests, and where outputs appear. All commands use `uv run`. It must also describe the textbook photo set: where it goes (`data/textbook_photos/`), the required path and file-naming conventions for each class, the list of source textbooks, how the photos were captured and labeled (to be written or confirmed by the human), and the fact that the photographs are probably not redistributable because the textbook content is under copyright. Do not suggest committing or publishing them; the docs explain how someone could assemble a comparable set instead.
-- **`docs/SYSTEM_ARCHITECTURE.md`** — how `data` → `models` → `training` → `evaluation` fit together, including the separate synthetic and photo data paths and where they share preprocessing; config schema; the labeling definition and its edge-case decisions; the splitting strategy; the human-review workflow (§10); run-directory layout under `output/`; extension points (adding a backbone, a corruption, an attribution method). A Mermaid diagram of the pipeline is welcome.
-- Results and interpretation belong in the blog article, not in these docs (see Hard Restriction 9).
+- **`docs/SYSTEM_ARCHITECTURE.md`** — how `data` → `models` → `training` → `evaluation` fit together, including the separate synthetic and photo data paths and where they share preprocessing; config schema; the labeling definition and its edge-case decisions; the splitting strategy; the photo ground truth and error-review workflow (§10); run-directory layout under `output/`; extension points (adding a backbone, a corruption, an attribution method). A Mermaid diagram of the pipeline is welcome. It describes the design as it stands now; no dated runs or results. Where a choice came from an experiment, it links to the decision log ("Why:").
+- **`docs/DECISION_LOG.md`** — the lab notebook: every experiment, its procedure, results, and the decision it led to, under `## YYYY-MM-DD` date headings with one `###` entry per experiment or decision. Entries are not revised when later work supersedes them; a later entry says what changed. When the design changes because of a result, add a log entry and update `docs/SYSTEM_ARCHITECTURE.md` to the new design in the same change.
+- **`figures_and_tables/RESULTS_TABLE.md`** — the frozen numbers the blog post quotes, each with its source file under `output/`. Numbers only, no interpretation.
+- Full interpretation belongs in the blog article. `docs/DECISION_LOG.md` records each stage's results with method notes and caveats. Every number in any doc must come from a run the human performed (Hard Restriction 9).
 - When code changes alter behavior described in docs, update the docs in the same change.
 
 ---

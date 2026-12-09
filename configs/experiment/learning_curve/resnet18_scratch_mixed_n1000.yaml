@@ -1,0 +1,43 @@
+# Stage F4 learning curve: ResNet-18 from random initialization,
+# 1000 training molecules per class (docs/SYSTEM_ARCHITECTURE.md, "Learning curves").
+#
+# Identical to configs/experiment/resnet18_scratch_mixed.yaml (the curve's full-data point)
+# except for three settings:
+# - train_molecules_per_class: the nested subset (subset_rank < 1000 in each class);
+# - cache_images: a speed-up that does not change the network input;
+# - min_steps_per_epoch: every epoch is at least 120 optimizer steps (whole passes over
+#   the subset). The full training set gives 123 steps per pass at batch size 64, so the
+#   epoch limits, the patience and the cosine schedule mean the same number of steps at
+#   every size, and the full-data point is the existing run.
+# Validation uses the full validation split. Exploratory on its own; the pre-declared
+# primary comparison is in configs/learning_curve/resnet18_v1.yaml.
+# Schema: aliciadata_vision.training.config.CNNExperimentConfig.
+
+name: resnet18_scratch_mixed_n1000
+seeds: [0, 1, 2, 3, 4]
+data_config: configs/data/default.yaml
+preprocess_config: configs/preprocess/default.yaml
+network_config: configs/model/resnet18_scratch.yaml
+train_styles: [kekule, circle]
+selection_metric: balanced_accuracy
+train_molecules_per_class: 1000
+
+training:
+  device: auto
+  batch_size: 64
+  max_epochs: 60
+  min_epochs: 20
+  early_stopping_patience: 10
+  bn_recalibration_images: 2000
+  min_delta: 0.0
+  learning_rate: 0.001
+  weight_decay: 0.0001
+  scheduler: cosine
+  grad_clip_norm: null
+  mixed_precision: true
+  num_workers: 4
+  cache_images: true
+  deterministic: false
+  min_steps_per_epoch: 120
+
+primary_comparison: null

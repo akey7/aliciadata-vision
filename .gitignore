@@ -226,6 +226,8 @@ __marimo__/
 # macOS Junk
 .DS_Store
 
-# Input and output data (human-only; see CLAUDE.md Hard Restrictions 2-3)
-data/
-output/
+# Input and output data (human-only; see CLAUDE.md Hard Restrictions 2-3).
+# Leading slash: match only the top-level folders. Without it, `data/` would also ignore
+# the source package src/aliciadata_vision/data/.
+/data/
+/output/

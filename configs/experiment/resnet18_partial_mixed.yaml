@@ -1,0 +1,36 @@
+# Stage D2, ResNet-18 regime (b): partial fine-tuning (layer4 + head) from ImageNet
+# weights, depiction-style condition "mixed" (docs/SYSTEM_ARCHITECTURE.md, sections 7-8;
+# results in docs/DECISION_LOG.md, 2026-12-05, "Stage D2").
+# Exploratory. The four ResNet-18 regimes share every setting except the network and the
+# learning rate. The test split and the photos are never read during training.
+# Schema: aliciadata_vision.training.config.CNNExperimentConfig.
+
+name: resnet18_partial_mixed
+seeds: [0, 1, 2, 3, 4]
+data_config: configs/data/default.yaml
+preprocess_config: configs/preprocess/default.yaml
+network_config: configs/model/resnet18_partial.yaml
+train_styles: [kekule, circle]
+selection_metric: balanced_accuracy
+
+training:
+  device: auto
+  batch_size: 64
+  max_epochs: 60
+  min_epochs: 20
+  early_stopping_patience: 10
+  # Recomputes the statistics of the trained BatchNorm layers (layer4) only; the frozen
+  # layers keep their ImageNet statistics.
+  bn_recalibration_images: 2000
+  min_delta: 0.0
+  # Fine-tuning pretrained weights: 10x lower than from scratch, so the ImageNet features
+  # are adapted rather than overwritten in the first epochs.
+  learning_rate: 0.0001
+  weight_decay: 0.0001
+  scheduler: cosine
+  grad_clip_norm: null
+  mixed_precision: true
+  num_workers: 4
+  deterministic: false
+
+primary_comparison: null

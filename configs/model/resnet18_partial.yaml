@@ -1,0 +1,12 @@
+# ResNet-18, regime (b): partial fine-tuning. ImageNet weights; the last residual stage
+# (layer4) and a new linear head are trained, everything before layer4 is frozen
+# (docs/SYSTEM_ARCHITECTURE.md, section 7, "Transfer learning").
+# Schema: aliciadata_vision.models.networks.ResNetConfig.
+
+kind: resnet
+name: resnet18_partial
+arch: resnet18
+in_channels: 3
+pretrained: true
+trainable: layer4
+dropout: 0.2

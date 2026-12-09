@@ -10,6 +10,7 @@ requires-python = ">=3.13,<3.14"
 # Managed exclusively by uv (`uv add` / `uv remove`). Do not edit by hand.
 dependencies = [
     "captum>=0.9.0",
+    "kornia>=0.8",
     "matplotlib>=3.11.2",
     "numpy>=2.5.5",
     "pandas>=3.1.2",
@@ -17,6 +18,7 @@ dependencies = [
     "pydantic>=2.14.4",
     "pyyaml>=6.0.4",
     "rdkit>=2026.9.3",
+    "scikit-image>=0.25",
     "scikit-learn>=1.9.1",
     "torch>=2.14,<2.15",
     "torchvision>=0.29,<0.30",
@@ -114,10 +116,21 @@ packages = ["aliciadata_vision"]
 strict = true
 warn_unreachable = true
 pretty = true
+# Lets `follow_imports = "skip"` below also apply to stub (.pyi) packages. Only affects
+# modules whose follow_imports is changed, so it has no effect elsewhere.
+follow_imports_for_stubs = true
 
 [[tool.mypy.overrides]]
 # Third-party packages without type information.
-module = ["rdkit.*", "captum.*", "sklearn.*"]
+module = ["captum.*", "sklearn.*", "skimage.*", "torchvision", "torchvision.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# RDKit 2026.09 ships a `rdkit-stubs` package whose rdmolfiles.pyi has a syntax error
+# (duplicate parameters in GetText), which stops mypy entirely. Skip RDKit's stubs and treat
+# it as untyped (Any), as the code already assumes. Revisit when RDKit fixes the stubs.
+module = ["rdkit", "rdkit.*"]
+follow_imports = "skip"
 ignore_missing_imports = true
 
 # ---------------------------------------------------------------------------
