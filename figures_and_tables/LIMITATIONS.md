@@ -1,6 +1,6 @@
 # Limitations
 
-A summary for the "Methods and Results" post (outline item 6). It collects caveats that are
+A summary for the "Methods and Results" post (linked from its Discussion). It collects caveats that are
 already recorded in [docs/SYSTEM_ARCHITECTURE.md](../docs/SYSTEM_ARCHITECTURE.md) (the
 design) and [docs/DECISION_LOG.md](../docs/DECISION_LOG.md) (each experiment and its
 results), and adds no new results. The references in brackets point to the full
@@ -123,11 +123,14 @@ photo evaluation is logged (`output/evaluation/photo_evaluations.csv`). Some cho
   scores exist for synthetic images only; the photo maps are seed means. [§9,
   "Interpretability"; Log: [Stage F3](../docs/DECISION_LOG.md#stage-f3-grad-cam-pre-declared-and-run)]
 - **The "ring-adjacent label" shortcut is a hypothesis.** False-positive peaks on substituent
-  labels suggest it, and the error review puts most false positives in that category
-  ([ERROR_REVIEW.md](ERROR_REVIEW.md)). But those categories are judgments made while looking
-  at the errors; no experiment tested the shortcut. [Log:
+  labels suggest it, and the error review puts most false positives in the
+  `ring_adjacent_label` category ([ERROR_REVIEW.md](ERROR_REVIEW.md)). But those categories
+  are judgments made while looking at the errors, and the category as applied is broader
+  than the shortcut (lines or letters near any ring, benzene or not); no experiment tested
+  the shortcut. [§10, "Optional error categories"; Log:
   [Stage F3](../docs/DECISION_LOG.md#stage-f3-grad-cam-pre-declared-and-run),
-  [Error review recorded](../docs/DECISION_LOG.md#error-review-recorded)]
+  [Error review recorded](../docs/DECISION_LOG.md#error-review-recorded),
+  [`ring_adjacent_label`: the definition as applied](../docs/DECISION_LOG.md#ring_adjacent_label-the-definition-as-applied)]
 - **First impressions from the contact sheets can mislead.** The sheets suggested that most
   false negatives with degradation were close-ups (a scale problem). The categorized review
   put only one there; most were poor photo quality. [Log:
@@ -146,8 +149,9 @@ categories"; Log: [Error-review template created](../docs/DECISION_LOG.md#error-
 - **The categories are judgments, not measurements.** One person assigned them while
   looking at the errors, with each photo's outcome known. Two categories
   (`close_up_scale`, `ring_adjacent_label`) were added after the Grad-CAM review, before any
-  photo was categorized. See section 5 above for what the categories can and cannot show about the
-  ring-adjacent shortcut.
+  photo was categorized; the definition of `ring_adjacent_label` as applied was written
+  down only afterwards. See section 5 above for what the categories can and cannot show
+  about the ring-adjacent shortcut.
 - **One category per photo.** Both votes share one review file, so a photo wrong under both
   gets a single category, even if the two models failed for different reasons.
 - **Small counts, no statistics.** The categories are reported as counts only; the false

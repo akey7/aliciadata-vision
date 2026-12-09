@@ -1283,11 +1283,15 @@ creates or edits it.
 
 - `close_up_scale`: a close-up crop where the ring is larger than any ring in the training
   images.
-- `ring_adjacent_label`: atom labels next to a non-benzene ring, the suspected
-  false-positive shortcut.
+- `ring_adjacent_label`: lines and/or letters close to a ring, whether a benzene ring or
+  not, for a false positive or a false negative. A human review suggested that such
+  clutter near a ring confuses the networks. The category includes, but is broader than,
+  the suspected false-positive shortcut (atom labels next to a non-benzene ring).
 
 These two were added from the Grad-CAM review before any photo was categorized
-([Error categories added](DECISION_LOG.md#error-categories-added)).
+([Error categories added](DECISION_LOG.md#error-categories-added)). The definition of
+`ring_adjacent_label` above is the one the human applied; it was written down afterwards
+([`ring_adjacent_label`: the definition as applied](DECISION_LOG.md#ring_adjacent_label-the-definition-as-applied)).
 
 Only the photos the human wants to annotate need a row. When the file exists, the vote
 script validates it (fails on unknown IDs, duplicates, or categories) and writes
@@ -1437,14 +1441,16 @@ repository root (section 10). Grad-CAM overlays of the same photo selection are 
 **Blog-post figures** are the one generated output that lives outside `output/`. They are
 written to `figures_and_tables/`, which is committed so that readers can see the figures
 next to the code. `aliciadata_vision.evaluation.blog_figures` (config
-`configs/figures/blog.yaml`) reads the folders above and writes `fig01_*.png` to
+`configs/figures/blog.yaml`) reads the folders above and writes `fig00_*.png` to
 `fig09_*.png`, `fig10_error_categories.png` and `ERROR_REVIEW.md` (from the human's
 `reviews/photo_errors.csv`; section 10), plus `FIGURES.md`, which lists each figure's
-source files. The folder also holds `RESULTS_TABLE.md`, the frozen numbers with their
-sources, and `LIMITATIONS.md`, the caveats from this document and the decision log
-collected for the post; both are kept by hand. Synthetic examples are drawn at random with
-a fixed seed from the training split, not picked by hand. No figure shows a textbook
-photograph.
+source files. `fig00_benzene_notation.png` is the one figure not drawn from outputs: it
+renders benzene in both notations with the render defaults (section 6), for readers who
+are not chemists. The folder also holds `RESULTS_TABLE.md`, the frozen numbers with their
+sources; `LIMITATIONS.md`, the caveats from this document and the decision log collected
+for the post; and `BLOG_DRAFT.md`, the post's draft. All three are kept by hand. Synthetic
+examples are drawn at random with a fixed seed from the training split, not picked by
+hand. No figure shows a textbook photograph.
 
 ---
 

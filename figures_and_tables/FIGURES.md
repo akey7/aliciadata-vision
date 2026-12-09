@@ -7,6 +7,7 @@ No figure shows a textbook photograph.
 
 | File | Shows | Sources |
 |---|---|---|
+| `fig00_benzene_notation.png` | Benzene in Kekulé and aromatic-circle notation, drawn by the renderer with its default settings (no randomization). | `configs/data/default.yaml` |
 | `fig01_synthetic_examples.png` | Synthetic training renders per class and depiction style (random, seed 0). | `data/processed/chebi_v2/image_metadata.csv`<br>`data/processed/chebi_v2/images/` |
 | `fig02_degradation_examples.png` | Photo-like training degradation (stage F1): clean input and 3 random draws (seed 0, CPU). | `data/processed/chebi_v2/image_metadata.csv`<br>`configs/augment/photo_degradation.yaml` |
 | `fig03_photo_gap.png` | Balanced accuracy on the synthetic test split and the photos (full data). | `output/evaluation/baselines_chebi_v2/metrics.csv`<br>`output/evaluation/small_cnn_mixed/seed_summary.csv`<br>`output/evaluation/resnet18_frozen_mixed/seed_summary.csv`<br>`output/evaluation/resnet18_partial_mixed/seed_summary.csv`<br>`output/evaluation/resnet18_full_mixed/seed_summary.csv`<br>`output/evaluation/resnet18_scratch_mixed/seed_summary.csv`<br>`output/evaluation/resnet18_full_mixed_degrade/seed_summary.csv` |

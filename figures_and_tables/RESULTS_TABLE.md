@@ -1,9 +1,9 @@
-# Results table (frozen 2026-12-07; error review, section 9, added 2026-12-08)
+# Results table (frozen 2026-12-07; error review, section 9, added 2026-12-08; vote accuracy and the earlier study, section 10, added 2026-12-09)
 
 Every number the "Methods and Results" blog post is expected to quote, with the file it
 comes from. All numbers come from runs the human performed; none are estimated. Paths are
 relative to `output/` unless they start with `data/`, `configs/`, or `reviews/` (the
-repository root). Each stage's full
+repository root); section 10's source is a web page. Each stage's full
 results, method notes, and caveats are in [docs/DECISION_LOG.md](../docs/DECISION_LOG.md)
 (the v2 re-scores in "Photo set v2: every model re-scored"), the methods in
 [docs/SYSTEM_ARCHITECTURE.md](../docs/SYSTEM_ARCHITECTURE.md), and the caveats for the post
@@ -57,13 +57,16 @@ in [LIMITATIONS.md](LIMITATIONS.md).
 
 ## 4. Majority vote over 5 seeds (ResNet-18)
 
-| Regime | Test BA (95% CI) | Photo BA (95% CI) | Photo AUC | Photo TN / FP / FN / TP | Source |
-|---|---|---|---|---|---|
-| Frozen | 0.713 (0.690–0.736) | 0.558 (0.534–0.584) | 0.715 | 26 / 173 / 3 / 194 | `evaluation/resnet18_frozen_mixed/vote/metrics.csv` |
-| Partial | 0.885 (0.868–0.901) | 0.701 (0.665–0.738) | 0.859 | 85 / 114 / 5 / 192 | `evaluation/resnet18_partial_mixed/vote/metrics.csv` |
-| Full | 0.971 (0.962–0.980) | 0.799 (0.765–0.835) | 0.916 | 124 / 75 / 5 / 192 | `evaluation/resnet18_full_mixed/vote/metrics.csv` |
-| Scratch | 0.970 (0.961–0.979) | 0.518 (0.495–0.542) | 0.607 | 190 / 9 / 181 / 16 | `evaluation/resnet18_scratch_mixed/vote/metrics.csv` |
-| Full + degradation | 0.978 (0.970–0.986) | 0.894 (0.864–0.923) | 0.978 | 164 / 35 / 7 / 190 | `evaluation/resnet18_full_mixed_degrade/vote/metrics.csv` |
+| Regime | Test BA (95% CI) | Photo BA (95% CI) | Photo accuracy | Photo AUC | Photo TN / FP / FN / TP | Source |
+|---|---|---|---|---|---|---|
+| Frozen | 0.713 (0.690–0.736) | 0.558 (0.534–0.584) | 0.556 | 0.715 | 26 / 173 / 3 / 194 | `evaluation/resnet18_frozen_mixed/vote/metrics.csv` |
+| Partial | 0.885 (0.868–0.901) | 0.701 (0.665–0.738) | 0.699 | 0.859 | 85 / 114 / 5 / 192 | `evaluation/resnet18_partial_mixed/vote/metrics.csv` |
+| Full | 0.971 (0.962–0.980) | 0.799 (0.765–0.835) | 0.798 | 0.916 | 124 / 75 / 5 / 192 | `evaluation/resnet18_full_mixed/vote/metrics.csv` |
+| Scratch | 0.970 (0.961–0.979) | 0.518 (0.495–0.542) | 0.520 | 0.607 | 190 / 9 / 181 / 16 | `evaluation/resnet18_scratch_mixed/vote/metrics.csv` |
+| Full + degradation | 0.978 (0.970–0.986) | 0.894 (0.864–0.923) | 0.894 | 0.978 | 164 / 35 / 7 / 190 | `evaluation/resnet18_full_mixed_degrade/vote/metrics.csv` |
+
+Photo accuracy is plain accuracy (correct / 396) at the 0.5 threshold, the `accuracy`
+column of the same files, quoted for comparison with section 10.
 
 Contact sheets of each vote's photo outcomes: `evaluation/<experiment>/vote/contact_sheets/`.
 
@@ -160,3 +163,22 @@ Photos wrong under either vote: 92. Wrong under both: 30; wrong only without deg
 Sources: `reviews/photo_errors.csv`, `evaluation/resnet18_full_mixed/vote/votes_photos.csv`,
 `evaluation/resnet18_full_mixed_degrade/vote/votes_photos.csv`; tabulated in
 [ERROR_REVIEW.md](ERROR_REVIEW.md) and fig10.
+
+## 10. Earlier study (2025), for comparison only
+
+The human's earlier project on photos of the same two books, published as "PyTorch: Deep
+Learning Organic Chemistry" (March 12, 2025). It is not a run of this repository, and its
+setup differs (see the notes below the table).
+
+| Item | Value | Source |
+|---|---|---|
+| Photos | 410: 300 for training, 110 for testing | https://akey7.github.io/posts/organicdl/ |
+| Model | ImageNet-pretrained VGG16, frozen, with trained linear layers on top; one run (seed 42) | same |
+| Test accuracy (110 photos) | 0.7636 | same |
+
+- **Different setups.** The earlier model was trained on photos and tested on 110 held-out
+  photos. Here, no model saw a photo during training, and every model is tested on all
+  396 photos. The current set is a subset of the earlier 410 photos, as sorted into the
+  current class folders (section 1).
+- **Different metric.** The earlier figure is plain accuracy from one run; section 4's
+  "Photo accuracy" is the comparable number here.

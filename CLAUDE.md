@@ -93,6 +93,7 @@ aliciadata-vision/
 ├── figures_and_tables/         # Committed figures and tables for the blog post (public)
 │   ├── RESULTS_TABLE.md        # Frozen numbers for the blog post, with sources
 │   ├── LIMITATIONS.md          # Caveats collected from the docs, for the post
+│   ├── BLOG_DRAFT.md           # Draft of the post (see "Project scope")
 │   └── fig*.png, FIGURES.md, ERROR_REVIEW.md   # Written by ...evaluation.blog_figures
 ├── reviews/                    # HUMAN-OWNED error categories (photo_errors.csv); code only reads
 ├── src/
@@ -131,21 +132,25 @@ This is a personal CNN project on a dataset the human gathered, not an attempt t
 4. Does the model attend to the ring? (F3 Grad-CAM)
 5. How robust are the models to test-time corruptions? (F2)
 
-**The post's outline** (the human writes it; the code and docs support it):
+**The post** (planned 2026-12-09; see `docs/DECISION_LOG.md`, "Blog post plan"). The draft lives in `figures_and_tables/BLOG_DRAFT.md`. This plan replaces the earlier seven-part outline.
 
-1. The question, and why benzene is a good toy problem
-2. The data: ChEBI → RDKit renders (scaffold split, two depiction styles); the photo set and how it was labeled
-3. Method: leakage-safe splits, baselines, ResNet-18 regimes, degradation, statistics
-4. Results: photo gap → degradation → learning curves → Grad-CAM → robustness
-5. What went wrong, and what the errors look like (error review)
-6. Limitations and what to try next
-7. Reproducing it (repository, tagged commit)
+- **Audience and length:** a general data-science audience, results first and engineering second. Keep it short, not an academic paper: simplify freely, and point readers to the repository docs (RESULTS_TABLE, LIMITATIONS, DECISION_LOG, SYSTEM_ARCHITECTURE) for detail.
+- **Voice:** first person; "I" is the human. Short, plain sentences.
+- **No stage letters** (B, C, D1, D2, E, F1–F4) in the post or its figures. Name each step by what it does: the classical baselines, the simple CNN, the four ResNet-18 regimes, the majority vote over seeds, photo-like degradation, robustness to corruptions, Grad-CAM, learning curves. Repository docs may keep the letters.
+- **Outline:**
+  1. *Introduction* (one or two paragraphs): a toy problem, recognizing benzene rings (six-membered all-carbon aromatic rings), with figure 0 showing Kekulé and circle notation; the goal of classifying the 396 photos with models trained only on synthetic data (synthetic data exactly balanced, photos 199 / 197); the human's earlier 2025 study (RESULTS_TABLE §10) as a different setup, not a like-for-like comparison; ChEBI molecules rendered by RDKit, with degradation applied on the fly during training; the models compared; the winner.
+  2. *Methods*: two paragraphs of at most five sentences each (the metrics and what they measure; the engineering: YAML configs, a fixed directory layout, the decision log as a lab notebook, PyTorch, RDKit, Pillow, CUDA), then RESULTS_TABLE §1 without its Source column.
+  3. *Results*: figures and captions only, in the order photo gap → degradation → learning curves → Grad-CAM → robustness. fig09 is left out; of fig07, only the degradation panel is used.
+  4. *Analysis*: fig10 and the RESULTS_TABLE §9 tables, with one paragraph on the error categories (`ring_adjacent_label` as the human applied it; counts are not rates; the shortcut is a hypothesis).
+  5. *Discussion*: the result against the earlier study, then a four-sentence caveats paragraph linking to LIMITATIONS.md (regime chosen after its photo results were seen; degradation families chosen after the grey-level diagnostic; one book, Kekulé drawings only; small photo set).
+- **Headline number:** 89% is the 5-seed majority vote (photo accuracy and balanced accuracy 0.894); give the single-model seed mean (0.876 balanced accuracy) in the same sentence.
 
 **In scope from now on:**
 
-- Keeping `figures_and_tables/RESULTS_TABLE.md` correct: numbers only from the human's runs, each with its source file under `output/`.
+- Keeping `figures_and_tables/RESULTS_TABLE.md` correct: numbers only from the human's runs, each with its source file under `output/` (or, for the earlier 2025 study in §10 only, the human's published post).
+- Drafting the post in `figures_and_tables/BLOG_DRAFT.md` when the human asks. Every number in it must trace to a RESULTS_TABLE section.
 - The figures script `aliciadata_vision.evaluation.blog_figures` (config `configs/figures/blog.yaml`). It reads existing outputs and writes the post's figures and `FIGURES.md` to `figures_and_tables/`. Claude edits the code; the human runs it. Figures of the textbook photos are the human's decision (copyright); default to synthetic images.
-- Support for the error review (outline item 5): reading the human's `reviews/photo_errors.csv` (shared by the two full fine-tuning votes; Claude wrote it once as a blank template on 2026-12-07, and only the human edits it from then on) and tabulating categories with `aliciadata_vision.evaluation.error_review`, as in §10.
+- Support for the error review (the post's Analysis section): reading the human's `reviews/photo_errors.csv` (shared by the two full fine-tuning votes; Claude wrote it once as a blank template on 2026-12-07, and only the human edits it from then on) and tabulating categories with `aliciadata_vision.evaluation.error_review`, as in §10.
 - The limitations summary, `figures_and_tables/LIMITATIONS.md`, which collects the caveats already in the docs. Keep it in step with them; it adds no results of its own.
 - Documentation cleanup: remove stale "(planned)" markers, resolve or remove `TODO(human)` placeholders with the human, keep CI green.
 - Small corrections or re-runs needed to make a quoted number right.
@@ -159,7 +164,7 @@ This is a personal CNN project on a dataset the human gathered, not an attempt t
 - few-shot fine-tuning on photos, threshold calibration, or any other use of the photos for training;
 - new subpackages or dependencies.
 
-Do not start these or propose them unprompted. If one comes up as a natural "what to try next" item, mention it in one line, for the post's outline item 6.
+Do not start these or propose them unprompted. If one comes up as a natural "what to try next" item, mention it in one line; the post's "what to try next" list lives in `figures_and_tables/LIMITATIONS.md`.
 
 The scientific and engineering rules in the rest of this file still apply to any code, config, test, or doc that is touched.
 
